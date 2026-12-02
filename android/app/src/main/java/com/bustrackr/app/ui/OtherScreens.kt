@@ -1,5 +1,8 @@
 package com.bustrackr.app.ui
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,22 +22,69 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bustrackr.app.core.AppViewModel
+import com.bustrackr.app.core.LocationHelper
 import com.bustrackr.app.core.Platform
 import com.bustrackr.app.core.StopLine
 
 @Composable
 fun NearbyScreen(vm: AppViewModel) {
     val ui by vm.ui.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        if (grants.values.any { it }) vm.useDeviceLocation() else vm.useCityCenter()
+    }
+
+    LaunchedEffect(Unit) {
+        if (vm.locationAsked || ui.hasLocation) return@LaunchedEffect
+        vm.locationAsked = true
+        if (LocationHelper.hasPermission(context)) {
+            vm.useDeviceLocation()
+        } else {
+            permissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                )
+            )
+        }
+    }
+
     LazyColumn(Modifier.fillMaxSize()) {
-        item { SectionTitle("附近站点 · ${ui.nearby.size}") }
+        item {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "附近站点 · ${ui.nearby.size}",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { vm.useDeviceLocation() }) { Text(if (ui.hasLocation) "刷新定位" else "使用定位") }
+            }
+            if (ui.nearbyHint.isNotBlank()) {
+                Text(
+                    ui.nearbyHint,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+            }
+        }
         if (ui.nearby.isEmpty()) {
-            item { EmptyHint("正在定位附近的候车站…") }
+            item { EmptyHint("正在查找附近的候车站…") }
         }
         items(ui.nearby, key = { it.id + it.name }) { stop ->
             Card(

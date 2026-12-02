@@ -29,6 +29,7 @@ struct Provider {
     failures: u32,
     checked: bool,
     force_mock: bool,
+    last_probe: Option<std::time::Instant>,
 }
 
 impl Provider {
@@ -40,6 +41,7 @@ impl Provider {
             failures: 0,
             checked: false,
             force_mock: false,
+            last_probe: None,
         }
     }
 }
@@ -106,6 +108,19 @@ fn ensure_started(st: &mut Provider) {
         }
         Err(e) => fallback(st, format!("车来了接口不可用（{}），已降级模拟引擎", e)),
     }
+    st.last_probe = Some(std::time::Instant::now());
+}
+
+/// 降级状态下每 60 秒自动重探一次，弱网/冷启动失败可自愈。
+fn maybe_reprobe(st: &mut Provider) {
+    if st.mode != Mode::Live && !st.force_mock {
+        if let Some(t) = st.last_probe {
+            if t.elapsed() > std::time::Duration::from_secs(60) {
+                st.checked = false;
+                ensure_started(st);
+            }
+        }
+    }
 }
 
 fn note_failure(st: &mut Provider, err: &str) {
@@ -144,6 +159,7 @@ pub fn force_mock() -> bool {
 pub fn status() -> Value {
     let mut st = lock();
     ensure_started(&mut st);
+    maybe_reprobe(&mut st);
     json!({
         "mode": st.mode.as_str(),
         "reason": st.reason,

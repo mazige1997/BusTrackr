@@ -16,7 +16,8 @@ const DOMAIN: &str = "https://web.chelaile.net.cn";
 const API: &str = "https://web.chelaile.net.cn/api";
 const SIGN_SALT: &str = "qwihrnbtmj";
 const AES_KEY: &str = "FF32AE65FBFD19414EAAFF6291A54B42";
-const UA: &str = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36 MicroMessenger/8.0.40 NetType/WIFI MiniProgramEnv/Android";
+// 与 server/chelaile.js 保持一致：上游 WAF 对请求头有校验
+const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36 MicroMessenger/7.0.20.1781(0x6700143B) NetType/WIFI MiniProgramEnv/Windows WindowsWechat/WMPF WindowsWechat(0x63090a13) UnifiedPCWindowsWechat(0xf254160a) XWEB/18055";
 #[cfg(feature = "network")]
 const TIMEOUT: Duration = Duration::from_millis(12_000);
 
@@ -96,14 +97,21 @@ fn decrypt(ciphertext: &str) -> Result<String, String> {
 #[cfg(feature = "network")]
 fn http_get(url: &str) -> Result<String, String> {
     let agent = ureq::AgentBuilder::new().timeout(TIMEOUT).build();
-    let mut req = agent.get(url);
-    req = req
+    let resp = agent
+        .get(url)
         .set("User-Agent", UA)
-        .set("Accept-Encoding", "gzip")
+        .set("Connection", "keep-alive")
+        .set("xweb_xhr", "1")
+        .set("Content-Type", "text")
         .set("Accept", "*/*")
+        .set("Sec-Fetch-Site", "cross-site")
+        .set("Sec-Fetch-Mode", "cors")
+        .set("Sec-Fetch-Dest", "empty")
         .set("Referer", "https://servicewechat.com/wx71d589ea01ce3321/814/page-frame.html")
-        .set("xweb_xhr", "1");
-    let resp = req.call().map_err(|e| e.to_string())?;
+        .set("Accept-Encoding", "gzip")
+        .set("Accept-Language", "zh-CN,zh;q=0.9")
+        .call()
+        .map_err(|e| e.to_string())?;
     resp.into_string().map_err(|e| e.to_string())
 }
 
@@ -189,7 +197,8 @@ fn lean_metros(v: &Value) -> Value {
 }
 
 pub fn ping() -> Result<Vec<Value>, String> {
-    let data = get_json(&format!("{}/wwd/ncitylist", DOMAIN), &defaults(), false)?;
+    // get_json 内部已拼默认参数，这里不能再传一遍（重复参数会被上游 WAF 拒绝）
+    let data = get_json(&format!("{}/wwd/ncitylist", DOMAIN), &[], false)?;
     let cities = arr(&data, "cityList")
         .iter()
         .filter(|c| is_true(c, "isHot"))

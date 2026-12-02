@@ -30,6 +30,10 @@ data class UiState(
     val platforms: List<Platform> = emptyList(),
     val busy: Boolean = false,
     val error: String = "",
+    val hasLocation: Boolean = false,
+    val nearbyHint: String = "",
+    val lastLat: Double? = null,
+    val lastLng: Double? = null,
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -43,6 +47,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     )
     val ui: StateFlow<UiState> = _ui.asStateFlow()
     val nativeVersion: String = RustBridge.version
+
+    /** 会话级标记：定位权限只自动询问一次，避免反复弹窗。 */
+    var locationAsked = false
 
     private var searchJob: Job? = null
 
@@ -59,7 +66,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setCity(id: String) {
         prefs.edit().putString("cityId", id).apply()
         _ui.update {
-            it.copy(cityId = id, query = "", search = null, nearby = emptyList(), platforms = emptyList())
+            it.copy(
+                cityId = id, query = "", search = null, nearby = emptyList(),
+                platforms = emptyList(), lastLat = null, lastLng = null, nearbyHint = "",
+            )
         }
         launchSafe { loadNearby() }
     }
@@ -184,15 +194,47 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun loadNearby() {
+    private suspend fun loadNearby(lat: Double? = null, lng: Double? = null) {
         val state = _ui.value
         val center = Repository.CENTERS[state.cityId] ?: (31.2304 to 121.4737)
+        val la = lat ?: state.lastLat ?: center.first
+        val ln = lng ?: state.lastLng ?: center.second
         try {
-            val stops = repo.nearby(state.cityId, center.first, center.second)
+            val stops = repo.nearby(state.cityId, la, ln)
             _ui.update { it.copy(nearby = stops) }
         } catch (e: Throwable) {
             fail(e)
         }
+    }
+
+    /** 定位权限授予后取最近位置，并就近选择城市。 */
+    fun useDeviceLocation() = launchSafe {
+        val loc = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            LocationHelper.lastKnown(getApplication())
+        }
+        if (loc == null) {
+            _ui.update { it.copy(hasLocation = false, nearbyHint = "无法获取定位（可能未开启 GPS），已使用城市中心") }
+            loadNearby()
+            return@launchSafe
+        }
+        val (lat, lng) = loc
+        val nearest = Repository.CENTERS.entries.minByOrNull { (_, c) ->
+            val dLat = lat - c.first
+            val dLng = lng - c.second
+            dLat * dLat + dLng * dLng
+        }?.key
+        if (nearest != null && nearest != _ui.value.cityId) {
+            prefs.edit().putString("cityId", nearest).apply()
+            _ui.update { it.copy(cityId = nearest, query = "", search = null, platforms = emptyList()) }
+        }
+        _ui.update { it.copy(hasLocation = true, nearbyHint = "", lastLat = lat, lastLng = lng) }
+        loadNearby(lat, lng)
+    }
+
+    /** 拒绝定位时回退城市中心。 */
+    fun useCityCenter() = launchSafe {
+        _ui.update { it.copy(hasLocation = false, nearbyHint = "未授权定位，已使用城市中心", lastLat = null, lastLng = null) }
+        loadNearby()
     }
 
     private suspend fun loadHubs() {
