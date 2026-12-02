@@ -143,11 +143,14 @@ data class StopLine(
     val name: String,
     val startSn: String,
     val endSn: String,
+    val firstTime: String,
+    val lastTime: String,
     val targetOrder: Int,
     val buses: List<StopBus>,
 ) {
     constructor(o: JSONObject) : this(
         o.str("lineId"), o.str("name"), o.str("startSn"), o.str("endSn"),
+        o.str("firstTime", "--"), o.str("lastTime", "--"),
         o.integer("targetOrder"), o.arr("buses").map(::StopBus),
     )
 }

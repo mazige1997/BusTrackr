@@ -23,10 +23,10 @@ data class UiState(
     val targetOrder: Int = 1,
     val reverseId: String? = null,
     val routeMode: Int = 0, // 0 横向轨道，1 纵向时间轴
-    val tab: Int = 0, // 0 搜索，1 附近，2 枢纽，3 关于
-    val hubs: List<Hub> = emptyList(),
+    val tab: Int = 0, // 0 附近，1 关于
     val nearby: List<NearbyStop> = emptyList(),
     val stopName: String = "",
+    val stopPhysicalId: String = "",
     val stopNamesake: String = "",
     val platforms: List<Platform> = emptyList(),
     val busy: Boolean = false,
@@ -73,7 +73,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update {
             it.copy(
                 cityId = id, query = "", search = null, nearby = emptyList(),
-                platforms = emptyList(), lastLat = null, lastLng = null, nearbyHint = "",
+                platforms = emptyList(), stopName = "", stopPhysicalId = "", stopNamesake = "",
+                lastLat = null, lastLng = null, nearbyHint = "",
             )
         }
         launchSafe { loadNearby() }
@@ -100,8 +101,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setTab(tab: Int) {
         _ui.update { it.copy(tab = tab) }
-        if (tab == 1) launchSafe { loadNearby() }
-        if (tab == 2 && _ui.value.hubs.isEmpty()) launchSafe { loadHubs() }
+        if (tab == 0) launchSafe { loadNearby() }
     }
 
     fun setRouteMode(mode: Int) = _ui.update { it.copy(routeMode = mode) }
@@ -175,13 +175,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun openStop(physicalId: String, namesakeId: String, name: String) = launchSafe {
         try {
-            _ui.update { it.copy(busy = true, tab = 2, stopName = name, stopNamesake = namesakeId, error = "") }
+            _ui.update { it.copy(busy = true, stopName = name, stopPhysicalId = physicalId, stopNamesake = namesakeId, error = "") }
             val platforms = repo.stopDetail(_ui.value.cityId, physicalId, namesakeId)
             AppLogger.log(getApplication(), "stop", "站=$name phy=$physicalId 平台=${platforms.size}")
             _ui.update { it.copy(platforms = platforms, busy = false) }
         } catch (e: Throwable) {
             fail(e)
         }
+    }
+
+    /** 关闭站点详情覆盖层。 */
+    fun closeStop() = _ui.update {
+        it.copy(stopName = "", stopPhysicalId = "", stopNamesake = "", platforms = emptyList())
     }
 
     /** 页面可见时由 Activity 每 15 秒调用一次。 */
@@ -206,10 +211,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val detail = repo.lineDetail(state.cityId, state.selectedLineId!!, state.targetOrder)
                 _ui.update { it.copy(detail = detail) }
             }
-            state.tab == 1 -> loadNearby()
-            state.tab == 2 && state.stopName.isNotBlank() -> {
-                val id = state.platforms.firstOrNull()?.id
-                if (id != null) _ui.update { it.copy(platforms = repo.stopDetail(state.cityId, id, state.stopNamesake)) }
+            state.tab == 0 && state.stopName.isBlank() && state.query.isBlank() -> loadNearby()
+            state.stopName.isNotBlank() && state.stopPhysicalId.isNotBlank() && !state.busy -> {
+                try {
+                    val fresh = repo.stopDetail(state.cityId, state.stopPhysicalId, state.stopNamesake)
+                    // 基于最新状态原子更新：上游偶发返回空时不覆盖既有数据，避免站点详情"闪没"
+                    _ui.update { cur ->
+                        if (fresh.isNotEmpty() || cur.platforms.isEmpty()) cur.copy(platforms = fresh)
+                        else cur
+                    }
+                    if (fresh.isEmpty()) {
+                        AppLogger.log(getApplication(), "stop", "刷新返回空，保留既有平台数据")
+                    }
+                } catch (e: Throwable) {
+                    // 刷新失败不打断当前详情页，仅记录
+                    AppLogger.log(getApplication(), "stop", "刷新站点失败: ${e.message}（保留既有数据）")
+                }
             }
         }
     }
@@ -254,7 +271,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (nearest != null && nearest.first != _ui.value.cityId) {
             prefs.edit().putString("cityId", nearest.first).apply()
             _ui.update {
-                it.copy(cityId = nearest.first, query = "", search = null, platforms = emptyList(), nearby = emptyList())
+                it.copy(
+                    cityId = nearest.first, query = "", search = null,
+                    platforms = emptyList(), stopName = "", stopPhysicalId = "", stopNamesake = "",
+                    nearby = emptyList(),
+                )
             }
         }
         _ui.update { it.copy(hasLocation = true, nearbyHint = "", lastLat = lat, lastLng = lng) }
@@ -275,14 +296,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val all = repo.cities()
             AppLogger.log(getApplication(), "cities", "全量城市 ${all.size} 个")
             _ui.update { it.copy(fullCities = all) }
-        } catch (e: Throwable) {
-            fail(e)
-        }
-    }
-
-    private suspend fun loadHubs() {
-        try {
-            _ui.update { it.copy(hubs = repo.hubs()) }
         } catch (e: Throwable) {
             fail(e)
         }

@@ -4,9 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Place
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -53,12 +51,11 @@ fun App(vm: AppViewModel) {
                 )
             },
             bottomBar = {
-                if (ui.detail == null) {
+                // 有覆盖层（站点详情 / 线路详情）时隐藏底栏
+                if (ui.stopName.isBlank() && ui.detail == null) {
                     NavigationBar {
                         val items = listOf(
-                            Icons.Filled.Search to "搜索",
                             Icons.Filled.Place to "附近",
-                            Icons.Filled.List to "枢纽",
                             Icons.Filled.Settings to "关于",
                         )
                         items.forEachIndexed { index, (icon, label) ->
@@ -75,11 +72,14 @@ fun App(vm: AppViewModel) {
         ) { padding ->
             Box(Modifier.padding(padding).fillMaxSize()) {
                 when (ui.tab) {
-                    0 -> SearchScreen(vm)
-                    1 -> NearbyScreen(vm)
-                    2 -> HubScreen(vm)
+                    0 -> NearbyScreen(vm)
                     else -> AboutScreen(vm)
                 }
+                // 站点详情覆盖层（含首末班、车辆信息、线路入口）
+                if (ui.stopName.isNotBlank() && ui.detail == null) {
+                    StopDetailScreen(vm)
+                }
+                // 线路详情覆盖层（全景轨道 / 时间轴 / 站点路线图）
                 if (ui.detail != null) {
                     LineScreen(vm, now)
                 }

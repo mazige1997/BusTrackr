@@ -16,9 +16,6 @@ class Repository {
         return Status(RustBridge.call("/api/status", q))
     }
 
-    suspend fun hubs(): List<Hub> =
-        RustBridge.call("/api/hubs").optJSONArray("hubs").objects().map(::Hub)
-
     /** 全量城市列表（live 约 493 城，含黄冈等非热门城市）。 */
     suspend fun cities(): List<City> =
         RustBridge.call("/api/cities").optJSONArray("cities").objects().map(::City)

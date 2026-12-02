@@ -3,6 +3,7 @@ package com.bustrackr.app.ui
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,12 +12,18 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -37,8 +44,10 @@ import com.bustrackr.app.core.AppLogger
 import com.bustrackr.app.core.AppViewModel
 import com.bustrackr.app.core.LocationHelper
 import com.bustrackr.app.core.Platform
+import com.bustrackr.app.core.StopBus
 import com.bustrackr.app.core.StopLine
 
+/** 附近页：顶部搜索框 + 附近站点列表。输入关键字后整页切换为搜索结果。 */
 @Composable
 fun NearbyScreen(vm: AppViewModel) {
     val ui by vm.ui.collectAsStateWithLifecycle()
@@ -65,7 +74,13 @@ fun NearbyScreen(vm: AppViewModel) {
         }
     }
 
+    if (ui.query.isNotBlank()) {
+        SearchResults(vm)
+        return
+    }
+
     LazyColumn(Modifier.fillMaxSize()) {
+        item { SearchBar(vm) }
         item {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
@@ -119,73 +134,126 @@ fun NearbyScreen(vm: AppViewModel) {
     }
 }
 
+/** 站点详情覆盖层：多站台 + 每条线路的首末班 / 车辆信息，点线路看路线图。 */
 @Composable
-fun HubScreen(vm: AppViewModel) {
+fun StopDetailScreen(vm: AppViewModel) {
     val ui by vm.ui.collectAsStateWithLifecycle()
-    LazyColumn(Modifier.fillMaxSize()) {
-        if (ui.stopName.isNotBlank()) {
-            item {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("枢纽 · ${ui.stopName}", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { vm.openStop("", "", "") }) { Text("返回") }
-                }
+
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = vm::closeStop) {
+                Icon(Icons.Filled.ArrowBack, contentDescription = "返回")
             }
-            if (ui.platforms.isEmpty()) {
-                item { EmptyHint("该站点暂无多站台数据") }
+            Column(Modifier.weight(1f)) {
+                Text(ui.stopName, style = MaterialTheme.typography.titleLarge)
+                Text(
+                    "${ui.platforms.size} 个站台",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
+            if (ui.busy) {
+                CircularProgressIndicator(Modifier.padding(end = 16.dp).size(18.dp), strokeWidth = 2.dp)
+            }
+        }
+
+        if (ui.platforms.isEmpty()) {
+            if (ui.busy) LoadingRow() else EmptyHint("该站点暂无站台数据")
+        }
+        LazyColumn(Modifier.fillMaxSize()) {
             itemsIndexed(ui.platforms) { _, platform ->
-                PlatformCard(platform)
-            }
-        } else {
-            item { SectionTitle("多站台枢纽 · ${ui.hubs.size}") }
-            itemsIndexed(ui.hubs) { _, hub ->
-                Card(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                    onClick = { vm.openStop(hub.physicalId, "", hub.name) },
-                ) {
-                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(hub.name, style = MaterialTheme.typography.titleMedium)
-                    }
-                }
+                PlatformCard(platform, vm::selectLine)
             }
         }
     }
 }
 
 @Composable
-private fun PlatformCard(platform: Platform) {
+private fun PlatformCard(platform: Platform, onOpenLine: (String) -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
     ) {
         Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(platform.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                Text("${platform.distance} m", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (platform.distance > 0) {
+                    Text("${platform.distance} m", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
             if (platform.note.isNotBlank()) {
                 Text(platform.note, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             MetroChips(platform.metros)
             Spacer(Modifier.height(6.dp))
-            platform.lines.forEach { line -> LineRow(line) }
+            platform.lines.forEach { line -> StopLineCard(line, onOpenLine) }
         }
     }
 }
 
+/** 单条线路：方向、首末班、车辆信息；点击进入线路页看站点路线图。 */
 @Composable
-private fun LineRow(line: StopLine) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(line.name, style = MaterialTheme.typography.titleMedium)
-            Text("${line.startSn} → ${line.endSn}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun StopLineCard(line: StopLine, onOpenLine: (String) -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        onClick = { onOpenLine(line.lineId) },
+    ) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(line.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                Text("路线图 ›", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+            }
+            Text(
+                "${line.startSn} → ${line.endSn}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+            Text(
+                "首班 ${line.firstTime.ifBlank { "--" }} · 末班 ${line.lastTime.ifBlank { "--" }}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (line.buses.isEmpty()) {
+                Text(
+                    "暂无车辆信息",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.outline,
+                )
+            } else {
+                line.buses.forEach { bus -> BusInfoRow(bus) }
+            }
         }
-        val next = line.buses.filter { it.travelTime > 0 }.minByOrNull { it.travelTime }
+    }
+}
+
+/** 车辆信息行：到站时间、距离、满载率。 */
+@Composable
+private fun BusInfoRow(bus: StopBus) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("🚌", style = MaterialTheme.typography.labelSmall)
+        Spacer(Modifier.height(4.dp))
+        val min = bus.travelTime / 60
+        val eta = when {
+            bus.travelTime <= 0 -> "即将到站"
+            else -> "约 ${min} 分到站"
+        }
         Text(
-            next?.let { "${it.travelTime / 60}分" } ?: "暂无车",
-            style = MaterialTheme.typography.labelMedium,
-            color = if (next != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+            buildString {
+                append(eta)
+                if (bus.distanceToDest > 0) append(" · 距本站 ${bus.distanceToDest} m")
+                if (bus.capacity in 1..100) append(" · 满载率 ${bus.capacity}%")
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(start = 6.dp),
         )
     }
 }

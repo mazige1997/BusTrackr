@@ -57,6 +57,11 @@ fun LineScreen(vm: AppViewModel, now: Long) {
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                Text(
+                    "首班 ${detail.line.firstTime.ifBlank { "--" }} · 末班 ${detail.line.lastTime.ifBlank { "--" }}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             if (vm.ui.value.reverseId != null) {
                 TextButton(onClick = vm::reverseLine) { Text("换向") }
