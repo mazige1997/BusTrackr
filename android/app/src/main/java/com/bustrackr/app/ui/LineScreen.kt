@@ -132,7 +132,7 @@ private fun TrackView(detail: LineDetail, target: Int) {
                     )
                 }
                 detail.buses.forEach { bus ->
-                    val x = (bus.progress / (count - 1).toFloat() * size.width).coerceIn(0f, size.width)
+                    val x = (bus.progress.toFloat() / (count - 1).toFloat() * size.width).coerceIn(0f, size.width)
                     drawCircle(secondary, radius = 8f, center = Offset(x, y - 18f))
                 }
             }

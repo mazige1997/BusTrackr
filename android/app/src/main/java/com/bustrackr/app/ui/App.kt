@@ -52,8 +52,8 @@ fun App(vm: AppViewModel) {
                     },
                 )
             },
-            bottomBar = if (ui.detail == null) {
-                {
+            bottomBar = {
+                if (ui.detail == null) {
                     NavigationBar {
                         val items = listOf(
                             Icons.Filled.Search to "搜索",
@@ -71,7 +71,7 @@ fun App(vm: AppViewModel) {
                         }
                     }
                 }
-            } else null,
+            },
         ) { padding ->
             Box(Modifier.padding(padding).fillMaxSize()) {
                 when (ui.tab) {

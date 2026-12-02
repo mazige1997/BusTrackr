@@ -3,6 +3,10 @@ package com.bustrackr.app.core
 import org.json.JSONArray
 import java.net.URLEncoder
 
+/** org.json 没有 orEmpty：把可空 JSONArray 安全转成 JSONObject 列表。 */
+private fun JSONArray?.objects(): List<JSONObject> =
+    this?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } } ?: emptyList()
+
 /** 只负责把 JNI 返回的 JSON 转成模型；无网络库、无反射。 */
 class Repository {
 
@@ -12,7 +16,7 @@ class Repository {
     }
 
     suspend fun hubs(): List<Hub> =
-        RustBridge.call("/api/hubs").optJSONArray("hubs").orEmpty().map(::Hub)
+        RustBridge.call("/api/hubs").optJSONArray("hubs").objects().map(::Hub)
 
     suspend fun search(cityId: String, keyword: String): SearchResult =
         SearchResult(RustBridge.call("/api/search", "cityId=$cityId&q=${enc(keyword)}"))
