@@ -116,7 +116,7 @@ fun SearchScreen(vm: AppViewModel) {
                             ResultCard(
                                 title = st.name,
                                 subtitle = "站点 · 点击查看途经线路",
-                                onClick = { vm.openStop(st.physicalId ?: st.id, st.name) },
+                                onClick = { vm.openStop(st.physicalId ?: st.id, "", st.name) },
                             )
                         }
                     }
