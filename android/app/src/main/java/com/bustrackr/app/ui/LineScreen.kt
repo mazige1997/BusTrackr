@@ -46,8 +46,9 @@ import com.bustrackr.app.core.Station
 
 @Composable
 fun LineScreen(vm: AppViewModel, now: Long) {
-    val detail = vm.ui.value.detail ?: return
-    val target = vm.ui.value.targetOrder
+    val uiState by vm.ui.collectAsStateWithLifecycle()
+    val detail = uiState.detail ?: return
+    val target = uiState.targetOrder
     val line = detail.line
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -83,6 +84,14 @@ fun LineScreen(vm: AppViewModel, now: Long) {
             if (vm.ui.value.reverseId != null) {
                 TextButton(onClick = vm::reverseLine) { Text("换向") }
             }
+            // 到站提醒铃铛：作用于当前候车站
+            BellButton(
+                active = uiState.reminderLineId == line.id,
+                onToggle = {
+                    val stopName = detail.stations.firstOrNull { it.order == uiState.targetOrder }?.name ?: ""
+                    vm.toggleReminder(line.id, stopName)
+                },
+            )
         }
 
         TabRow(selectedTabIndex = vm.ui.value.routeMode) {

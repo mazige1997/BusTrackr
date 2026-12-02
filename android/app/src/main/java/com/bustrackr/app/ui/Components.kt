@@ -1,5 +1,9 @@
 package com.bustrackr.app.ui
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -13,9 +17,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
@@ -25,6 +34,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -32,6 +42,7 @@ import androidx.compose.ui.unit.sp
 import com.bustrackr.app.core.Bus
 import com.bustrackr.app.core.Eta
 import com.bustrackr.app.core.Metro
+import com.bustrackr.app.core.Notify
 import com.bustrackr.app.core.Status
 
 /** 全页只有这一处秒级 State，倒计时组件局部重组，列表不会整页重画。 */
@@ -45,10 +56,10 @@ fun SourceBadge(status: Status?) {
         "mock" -> "模拟"
         else -> "连接中"
     }
-    val color = if (live) Color(0xFF3DDC97) else Color(0xFFFFB454)
+    val color = if (live) Color(0xFF10B981) else Color(0xFFF59E0B)
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
         modifier = Modifier.height(28.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 10.dp)) {
@@ -89,11 +100,11 @@ fun LoadingRow(text: String = "正在读取…") {
 @Composable
 fun EmptyHint(text: String) {
     Column(
-        Modifier.fillMaxWidth().padding(32.dp),
+        Modifier.fillMaxWidth().padding(vertical = 40.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("∅", fontSize = 32.sp, color = MaterialTheme.colorScheme.outline)
-        Spacer(Modifier.height(8.dp))
+        Text("🚏", fontSize = 34.sp)
+        Spacer(Modifier.height(10.dp))
         Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
@@ -135,11 +146,40 @@ fun MetroChips(metros: List<Metro>) {
     }
 }
 
+/**
+ * 到站提醒铃铛：API 33+ 首次开启时申请通知权限，授权成功后再真正开启。
+ */
+@Composable
+fun BellButton(active: Boolean, onToggle: () -> Unit) {
+    val context = LocalContext.current
+    val launcher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted -> if (granted) onToggle() }
+    IconButton(onClick = {
+        if (!active && Build.VERSION.SDK_INT >= 33 && !Notify.hasPermission(context)) {
+            launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            onToggle()
+        }
+    }) {
+        Icon(
+            if (active) Icons.Filled.Notifications else Icons.Outlined.Notifications,
+            contentDescription = if (active) "取消到站提醒" else "到站提醒",
+            tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
 @Composable
 fun BusRow(bus: Bus, now: Long, modifier: Modifier = Modifier) {
     Card(
         modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(
+            containerColor = if (bus.eta != null && bus.eta.arrivalTime - now in 1..120_000)
+                MaterialTheme.colorScheme.primaryContainer
+            else MaterialTheme.colorScheme.surfaceContainerLow,
+        ),
     ) {
         Row(
             Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -158,7 +198,7 @@ fun BusRow(bus: Bus, now: Long, modifier: Modifier = Modifier) {
                 )
             }
             Column(horizontalAlignment = Alignment.End) {
-                EtaText(bus.eta, now)
+                EtaText(bus.eta, now, size = 17)
                 Text(
                     if (bus.distance > 0) "距站 ${bus.distance} m" else "进站中",
                     style = MaterialTheme.typography.labelSmall,

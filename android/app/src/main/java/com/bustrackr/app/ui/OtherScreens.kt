@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -108,8 +109,9 @@ fun NearbyScreen(vm: AppViewModel) {
         // 实时数据下 sId 可能重复，用下标做 key 防 Compose 崩溃
         itemsIndexed(ui.nearby) { _, stop ->
             Card(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp),
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                 onClick = { vm.openStop(stop.physicalId ?: stop.id, stop.namesakeId ?: "", stop.name) },
             ) {
                 Column(Modifier.padding(14.dp)) {
@@ -170,17 +172,18 @@ fun StopDetailScreen(vm: AppViewModel) {
         }
         LazyColumn(Modifier.fillMaxSize()) {
             itemsIndexed(ui.platforms) { _, platform ->
-                PlatformCard(platform, vm::selectLine)
+                PlatformCard(vm, platform)
             }
         }
     }
 }
 
 @Composable
-private fun PlatformCard(platform: Platform, onOpenLine: (String) -> Unit) {
+private fun PlatformCard(vm: AppViewModel, platform: Platform) {
     Card(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
     ) {
         Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -195,23 +198,37 @@ private fun PlatformCard(platform: Platform, onOpenLine: (String) -> Unit) {
             }
             MetroChips(platform.metros)
             Spacer(Modifier.height(6.dp))
-            platform.lines.forEach { line -> StopLineCard(line, onOpenLine) }
+            platform.lines.forEach { line -> StopLineCard(vm, line) }
         }
     }
 }
 
-/** 单条线路：方向、首末班、车辆信息；点击进入线路页看站点路线图。 */
+/** 单条线路：方向、首末班、车辆信息、到站提醒铃铛；点击进入线路页看站点路线图。 */
 @Composable
-private fun StopLineCard(line: StopLine, onOpenLine: (String) -> Unit) {
+private fun StopLineCard(vm: AppViewModel, line: StopLine) {
+    val ui by vm.ui.collectAsStateWithLifecycle()
+    val reminderOn = ui.reminderLineId == line.lineId
     Card(
         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        onClick = { onOpenLine(line.lineId) },
+        onClick = { vm.selectLine(line.lineId) },
     ) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(line.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                 Text("路线图 ›", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                BellButton(
+                    active = reminderOn,
+                    onToggle = { vm.toggleReminder(line.lineId, ui.reminderStopName.ifBlank { ui.stopName }) },
+                )
+            }
+            if (reminderOn) {
+                Text(
+                    "已设置：到站前 ${ui.reminderMinutes} 分钟弹通知提醒",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
             }
             Text(
                 "${line.startSn} → ${line.endSn}",
@@ -246,25 +263,30 @@ private fun StopLineCard(line: StopLine, onOpenLine: (String) -> Unit) {
 @Composable
 private fun BusInfoRow(bus: StopBus) {
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        Modifier.fillMaxWidth().padding(vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("🚌", style = MaterialTheme.typography.labelSmall)
-        Spacer(Modifier.height(4.dp))
         val min = bus.travelTime / 60
         val eta = when {
             bus.travelTime <= 0 -> "即将到站"
-            else -> "约 ${min} 分到站"
+            else -> "约 $min 分到站"
         }
         Text(
+            eta,
+            style = MaterialTheme.typography.labelLarge,
+            color = if (bus.travelTime in 1..120) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
             buildString {
-                append(eta)
-                if (bus.distance > 0) append(" · 距本站 ${bus.distance} m")
-                if (bus.capacity in 1..100) append(" · 满载率 ${bus.capacity}%")
+                if (bus.distance > 0) append("距本站 ${bus.distance} m")
+                if (bus.capacity in 1..100) {
+                    if (isNotBlank()) append(" · ")
+                    append("满载率 ${bus.capacity}%")
+                }
             },
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(start = 6.dp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
@@ -282,7 +304,7 @@ fun AboutScreen(vm: AppViewModel) {
             Spacer(Modifier.height(18.dp))
         }
         item {
-            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+            Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                 Column(Modifier.padding(16.dp)) {
                     Text("数据源：${ui.status?.mode ?: "连接中"}", style = MaterialTheme.typography.titleMedium)
                     Text(ui.status?.reason ?: "正在探测车来了接口…", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -301,7 +323,44 @@ fun AboutScreen(vm: AppViewModel) {
             Spacer(Modifier.height(12.dp))
         }
         item {
-            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+            Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("到站提醒", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "在站点详情点线路右侧 🔔 设置提醒，班车到站前自动弹系统通知。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf(1, 2, 3, 5).forEach { m ->
+                            FilterChip(
+                                selected = ui.reminderMinutes == m,
+                                onClick = { vm.setReminderMinutes(m) },
+                                label = { Text("${m}分") },
+                            )
+                        }
+                        Spacer(Modifier.weight(1f))
+                        Text("提前", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (ui.reminderLineId != null) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "当前提醒：${ui.reminderStopName}（触发一次后自动取消）",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+        item {
+            Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                 Column(Modifier.padding(16.dp)) {
                     Text("外观", style = MaterialTheme.typography.titleMedium)
                     Text("当前：${when (ui.theme) { "light" -> "浅色"; "dark" -> "深色"; else -> "跟随系统" }}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -311,7 +370,7 @@ fun AboutScreen(vm: AppViewModel) {
             Spacer(Modifier.height(12.dp))
         }
         item {
-            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+            Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                 Column(Modifier.padding(16.dp)) {
                     Text("日志", style = MaterialTheme.typography.titleMedium)
                     Text(

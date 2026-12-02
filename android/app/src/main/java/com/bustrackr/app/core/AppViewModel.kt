@@ -40,6 +40,10 @@ data class UiState(
     val realtime: RealtimeInfo? = null,
     val timetable: Timetable? = null,
     val timetableLoading: Boolean = false,
+    // 到站提醒：提醒提前分钟数 + 当前生效的提醒（一次触发后自动清除）
+    val reminderMinutes: Int = 2,
+    val reminderLineId: String? = null,
+    val reminderStopName: String = "",
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -49,6 +53,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         UiState(
             theme = prefs.getString("theme", "system") ?: "system",
             cityId = prefs.getString("cityId", "053") ?: "053",
+            reminderMinutes = prefs.getInt("reminderMinutes", 2),
         )
     )
     val ui: StateFlow<UiState> = _ui.asStateFlow()
@@ -108,6 +113,59 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setRouteMode(mode: Int) = _ui.update { it.copy(routeMode = mode) }
+
+    // ===== 到站提醒 =====
+
+    fun setReminderMinutes(m: Int) {
+        prefs.edit().putInt("reminderMinutes", m).apply()
+        _ui.update { it.copy(reminderMinutes = m) }
+    }
+
+    /** 同一线路再次点击即取消提醒；一次触发后自动清除。 */
+    fun toggleReminder(lineId: String, stopName: String) {
+        if (_ui.value.reminderLineId == lineId) {
+            _ui.update { it.copy(reminderLineId = null, reminderStopName = "") }
+            AppLogger.log(getApplication(), "notify", "取消提醒 line=$lineId")
+        } else {
+            _ui.update { it.copy(reminderLineId = lineId, reminderStopName = stopName) }
+            AppLogger.log(getApplication(), "notify", "设置提醒 line=$lineId stop=$stopName 提前=${_ui.value.reminderMinutes}分")
+        }
+    }
+
+    /** 站点详情刷新后检查：该线路最近一班车的预计到达时间。 */
+    private fun checkStopReminder(platforms: List<Platform>) {
+        val state = _ui.value
+        val lineId = state.reminderLineId ?: return
+        val line = platforms.asSequence().flatMap { it.lines.asSequence() }.firstOrNull { it.lineId == lineId } ?: return
+        val sec = line.buses.minOfOrNull { it.travelTime } ?: return
+        if (sec in 0..state.reminderMinutes * 60) {
+            fireReminder(line.name, line.endSn, (sec / 60).coerceAtLeast(1))
+        }
+    }
+
+    /** 线路页刷新后检查：车辆 ETA 毫秒差。 */
+    private fun checkLineReminder(detail: LineDetail) {
+        val state = _ui.value
+        val lineId = state.reminderLineId ?: return
+        if (detail.line.id != lineId) return
+        val now = System.currentTimeMillis()
+        val ms = detail.buses.mapNotNull { it.eta?.arrivalTime }.minOfOrNull { it - now } ?: return
+        if (ms in 1..state.reminderMinutes * 60_000L) {
+            fireReminder(detail.line.name, detail.line.endSn, (ms / 60_000L).toInt().coerceAtLeast(1))
+        }
+    }
+
+    private fun fireReminder(lineName: String, endSn: String, minutes: Int) {
+        val state = _ui.value
+        val stopName = state.reminderStopName.ifBlank { "候车站" }
+        Notify.post(
+            getApplication(),
+            "🚌 $lineName 即将到站",
+            "开往「$endSn」方向，约 $minutes 分钟后到达 $stopName",
+        )
+        AppLogger.log(getApplication(), "notify", "已提醒 line=$lineName stop=$stopName 提前=$minutes 分")
+        _ui.update { it.copy(reminderLineId = null, reminderStopName = "") }
+    }
 
     fun toggleTheme() {
         val next = when (_ui.value.theme) {
@@ -210,6 +268,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val platforms = repo.stopDetail(state.cityId, physicalId, namesakeId, state.lastLat, state.lastLng)
             AppLogger.log(getApplication(), "stop", "站=$name phy=$physicalId 平台=${platforms.size}")
             _ui.update { it.copy(platforms = platforms, busy = false) }
+            checkStopReminder(platforms)
         } catch (e: Throwable) {
             fail(e)
         }
@@ -241,6 +300,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             state.selectedLineId != null && state.detail != null -> {
                 val detail = repo.lineDetail(state.cityId, state.selectedLineId!!, state.targetOrder)
                 _ui.update { it.copy(detail = detail) }
+                checkLineReminder(detail)
             }
             state.tab == 0 && state.stopName.isBlank() && state.query.isBlank() -> loadNearby()
             state.stopName.isNotBlank() && state.stopPhysicalId.isNotBlank() && !state.busy -> {
@@ -254,6 +314,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     if (fresh.isEmpty()) {
                         AppLogger.log(getApplication(), "stop", "刷新返回空，保留既有平台数据")
                     }
+                    checkStopReminder(_ui.value.platforms)
                 } catch (e: Throwable) {
                     // 刷新失败不打断当前详情页，仅记录
                     AppLogger.log(getApplication(), "stop", "刷新站点失败: ${e.message}（保留既有数据）")
