@@ -1,11 +1,12 @@
 package com.bustrackr.app.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -16,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.Card
@@ -36,7 +38,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bustrackr.app.core.AppViewModel
@@ -88,7 +89,7 @@ fun LineScreen(vm: AppViewModel, now: Long) {
             Tab(
                 selected = vm.ui.value.routeMode == 0,
                 onClick = { vm.setRouteMode(0) },
-                text = { Text("全景轨道") },
+                text = { Text("纵向轨道") },
             )
             Tab(
                 selected = vm.ui.value.routeMode == 1,
@@ -119,44 +120,45 @@ fun LineScreen(vm: AppViewModel, now: Long) {
                 FilterChip(
                     selected = st.order == target,
                     onClick = { vm.selectStation(st.order) },
-                    label = { Text(st.name, style = MaterialTheme.typography.labelMedium) },
+                    label = { Text(st.name, style = MaterialTheme.typography.labelMedium, maxLines = 1) },
                 )
             }
         }
 
-        if (vm.ui.value.routeMode == 3) {
-            TimetableView(vm, Modifier.fillMaxWidth().weight(1f))
-        } else {
-            Box(Modifier.fillMaxWidth().weight(0.34f).padding(vertical = 8.dp)) {
-                when (vm.ui.value.routeMode) {
-                    0 -> TrackView(detail, target)
-                    1 -> TimelineView(detail, target)
-                    else -> RouteMapView(detail, vm.ui.value.routePoints, target)
+        when (vm.ui.value.routeMode) {
+            3 -> TimetableView(vm, Modifier.fillMaxWidth().weight(1f))
+            2 -> RouteMapView(detail, vm.ui.value.routePoints, target, Modifier.fillMaxWidth().weight(1f))
+            else -> {
+                Box(Modifier.fillMaxWidth().weight(0.52f).padding(vertical = 8.dp)) {
+                    when (vm.ui.value.routeMode) {
+                        0 -> TrackView(detail, target)
+                        else -> TimelineView(detail, target)
+                    }
                 }
-            }
 
-            SectionTitle("车队雷达 · ${detail.buses.size} 辆") {
-                TextButton(onClick = vm::refresh) { Text("刷新") }
-            }
-            vm.ui.value.realtime?.let { rt ->
-                Text(
-                    "数据源：${if (rt.realData) "上游实时定位" else "预测"}${if (rt.note.isNotBlank()) " · ${rt.note}" else ""}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
-            }
-            LazyColumn(Modifier.fillMaxSize().weight(0.66f)) {
-                // busId 在实时数据下可能为空/重复，用下标做 key 防 Compose 崩溃
-                itemsIndexed(detail.buses) { index, bus ->
-                    BusRow(bus, now, Modifier.fillMaxWidth())
+                SectionTitle("车队雷达 · ${detail.buses.size} 辆") {
+                    TextButton(onClick = vm::refresh) { Text("刷新") }
+                }
+                vm.ui.value.realtime?.let { rt ->
+                    Text(
+                        "数据源：${if (rt.realData) "上游实时定位" else "预测"}${if (rt.note.isNotBlank()) " · ${rt.note}" else ""}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                }
+                LazyColumn(Modifier.fillMaxSize().weight(0.48f)) {
+                    // busId 在实时数据下可能为空/重复，用下标做 key 防 Compose 崩溃
+                    itemsIndexed(detail.buses) { index, bus ->
+                        BusRow(bus, now, Modifier.fillMaxWidth())
+                    }
                 }
             }
         }
     }
 }
 
-/** 时刻表视图：按时刻表发车逐行列出，间隔发车显示时段。 */
+/** 时刻表视图：内核已规范化为"时段（间隔）：班次…"行。 */
 @Composable
 private fun TimetableView(vm: AppViewModel, modifier: Modifier = Modifier) {
     val ui by vm.ui.collectAsStateWithLifecycle()
@@ -167,105 +169,138 @@ private fun TimetableView(vm: AppViewModel, modifier: Modifier = Modifier) {
         return
     }
     val tt = ui.timetable
-    if (tt == null || tt.rows.isEmpty()) {
-        if (!tt?.note.isNullOrBlank()) {
-            Column(modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
-                Text(
-                    when (tt.mode) {
-                        "scheduled" -> "按时刻表发车"
-                        "interval" -> "间隔发车"
-                        else -> "时刻表"
-                    },
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                Text(
-                    tt.note,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 6.dp),
-                )
-            }
-        } else {
-            EmptyHint("上游暂无该线路的时刻表数据")
-        }
+    if (tt == null) {
+        EmptyHint("上游暂无该线路的时刻表数据")
         return
     }
-    Column(modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+    Column(modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         Text(
-            when (tt.mode) {
-                "scheduled" -> "按时刻表发车"
-                "interval" -> "间隔发车"
-                else -> "时刻表"
+            tt.title.ifBlank {
+                when (tt.mode) {
+                    "scheduled" -> "首站发车预测"
+                    "interval" -> "间隔发车"
+                    else -> "时刻表"
+                }
             },
             style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.padding(vertical = 6.dp),
+            modifier = Modifier.padding(vertical = 8.dp),
         )
-        if (tt.note.isNotBlank()) {
-            Text(
-                tt.note,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 4.dp),
-            )
-        }
-        LazyColumn(Modifier.fillMaxSize()) {
-            itemsIndexed(tt.rows) { _, row ->
+        if (tt.rows.isEmpty()) {
+            if (tt.note.isNotBlank()) {
                 Card(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
                 ) {
                     Text(
-                        row,
+                        tt.note,
                         style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(14.dp),
                     )
                 }
+            } else {
+                EmptyHint("上游暂无具体班次数据")
             }
+        } else {
+            LazyColumn(Modifier.fillMaxSize()) {
+                itemsIndexed(tt.rows) { _, row ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                    ) {
+                        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                            // 首行"06:00 – 10:00（大于30分钟/班）"，次行班次列表
+                            val lines = row.split("\n")
+                            Text(
+                                lines.firstOrNull() ?: "",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            if (lines.size > 1) {
+                                Text(
+                                    lines[1],
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (tt.tip.isNotBlank()) {
+            Text(
+                tt.tip,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.outline,
+                modifier = Modifier.padding(vertical = 6.dp),
+            )
         }
     }
 }
 
+/** 纵向轨道：站点自上而下排列，车辆圆点位于相邻两站之间。 */
 @Composable
 private fun TrackView(detail: LineDetail, target: Int) {
-    val scroll = rememberScrollState()
-    val count = detail.stations.size.coerceAtLeast(2)
-    val width = (count * 88).dp
+    val rowHeight = 52.dp
     val primary = MaterialTheme.colorScheme.primary
     val outline = MaterialTheme.colorScheme.outline
     val secondary = MaterialTheme.colorScheme.secondary
     val surface = MaterialTheme.colorScheme.onSurface
 
-    Box(Modifier.fillMaxWidth().horizontalScroll(scroll)) {
-        Column(Modifier.width(width)) {
-            androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(64.dp)) {
-                val y = size.height * 0.7f
-                val step = size.width / (count - 1).toFloat()
-                drawLine(outline, Offset(0f, y), Offset(size.width, y), strokeWidth = 4f)
-                detail.stations.forEachIndexed { i, st ->
-                    val selected = st.order == target
+    Column(
+        Modifier.fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+    ) {
+        detail.stations.forEachIndexed { i, st ->
+            val selected = st.order == target
+            Row(Modifier.height(rowHeight), verticalAlignment = Alignment.CenterVertically) {
+                Canvas(Modifier.width(24.dp).fillMaxHeight()) {
+                    val cx = size.width / 2f
+                    drawLine(outline, Offset(cx, 0f), Offset(cx, size.height), strokeWidth = 4f)
+                    // 车辆：progress ∈ [i, i+1) 时画在本行轨道上，t 为向下一站的进度
+                    detail.buses.forEach { bus ->
+                        val p = bus.progress.toFloat()
+                        if (p >= i && p < i + 1) {
+                            val t = p - i
+                            drawCircle(secondary, radius = 9f, Offset(cx, size.height / 2f + t * size.height))
+                        }
+                    }
                     drawCircle(
                         color = if (selected) primary else surface,
                         radius = if (selected) 11f else 6f,
-                        center = Offset(step * i, y),
+                        center = Offset(cx, size.height / 2f),
                     )
                 }
-                detail.buses.forEach { bus ->
-                    val x = (bus.progress.toFloat() / (count - 1).toFloat() * size.width).coerceIn(0f, size.width)
-                    drawCircle(secondary, radius = 8f, center = Offset(x, y - 18f))
-                }
-            }
-            Row {
-                detail.stations.forEach { st ->
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
                     Text(
                         st.name,
-                        modifier = Modifier.width(88.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        textAlign = TextAlign.Center,
+                        style = if (selected) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
+                        color = if (selected) primary else MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                     )
+                    val sub = when {
+                        selected -> "当前候车站"
+                        st.metros.isNotEmpty() -> "地铁 ${st.metros.joinToString("、") { it.lineNo }}"
+                        else -> ""
+                    }
+                    if (sub.isNotBlank()) {
+                        Text(
+                            sub,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
+                Text(
+                    "${st.order}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.outline,
+                )
             }
         }
+        Spacer(Modifier.height(8.dp))
     }
 }
 
@@ -282,9 +317,9 @@ private fun TimelineView(detail: LineDetail, target: Int) {
                 ),
                 onClick = { /* 候车站切换在上方芯片区完成 */ },
             ) {
-                Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(
-                        Modifier.size(26.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(13.dp))
+                        Modifier.size(24.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
                             .background(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -292,7 +327,7 @@ private fun TimelineView(detail: LineDetail, target: Int) {
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(st.name, style = MaterialTheme.typography.titleMedium)
+                        Text(st.name, style = MaterialTheme.typography.titleSmall)
                         if (st.metros.isNotEmpty()) {
                             Text("地铁 ${st.metros.joinToString("、") { it.lineNo }}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -305,7 +340,12 @@ private fun TimelineView(detail: LineDetail, target: Int) {
 
 /** 站点路线图：把车来了线路走向折线 + 站点 + 车辆投影到本地画布，无瓦片、无地图库。 */
 @Composable
-private fun RouteMapView(detail: LineDetail, points: List<com.bustrackr.app.core.RoutePoint>, target: Int) {
+private fun RouteMapView(
+    detail: LineDetail,
+    points: List<com.bustrackr.app.core.RoutePoint>,
+    target: Int,
+    modifier: Modifier = Modifier,
+) {
     if (points.isEmpty()) {
         EmptyHint("正在加载线路走向…")
         return
@@ -328,8 +368,8 @@ private fun RouteMapView(detail: LineDetail, points: List<com.bustrackr.app.core
     val minLng = (lngs.min() - 0.002).toFloat()
     val maxLng = (lngs.max() + 0.002).toFloat()
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
-        androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().weight(1f)) {
+    Column(modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+        Canvas(Modifier.fillMaxWidth().weight(1f)) {
             val w = size.width
             val h = size.height
             val spanLat = (maxLat - minLat).coerceAtLeast(1e-5f)

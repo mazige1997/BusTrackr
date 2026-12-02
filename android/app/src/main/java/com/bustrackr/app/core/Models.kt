@@ -152,32 +152,32 @@ data class RealtimeInfo(val buses: List<Bus>, val realData: Boolean, val note: S
     )
 }
 
-/** 时刻表：scheduled=按时刻表发车，interval=间隔发车；行内容已格式化。 */
-data class Timetable(val mode: String, val note: String, val rows: List<String>) {
+/** 时刻表：scheduled=按时刻表发车（分时段组），interval=间隔发车；行内容已格式化。 */
+data class Timetable(val mode: String, val title: String, val tip: String, val note: String, val rows: List<String>) {
     constructor(o: JSONObject) : this(
         o.str("mode", "unknown"),
-        o.optString("note"),
+        o.str("title"),
+        o.str("tip"),
+        o.str("note"),
         timetableRows(o),
     )
 }
 
-/** Kotlin 不允许在委托构造参数里内联 lambda，抽成顶层函数。 */
+/** Kotlin 不允许在委托构造参数里内联 lambda，抽成顶层函数。rows 为内核规范化后的分时段组。 */
 private fun timetableRows(o: JSONObject): List<String> {
-    val t = o.opt("timetable")
-    return when (t) {
-        is JSONArray -> (0 until t.length()).mapNotNull { i ->
-            val e = t.optJSONObject(i)
-            when {
-                e == null -> t.optString(i).takeIf { it.isNotBlank() }
-                else -> listOf(
-                    e.optString("departureTime").ifBlank { e.optString("firstTime") },
-                    e.optString("arrivalTime"),
-                    e.optString("destSn").ifBlank { e.optString("endSn") },
-                ).filter { it.isNotBlank() && it != "--" }.joinToString("　")
-            }
+    val arr: JSONArray = o.optJSONArray("rows") ?: return emptyList()
+    return (0 until arr.length()).mapNotNull { i ->
+        val e = arr.optJSONObject(i) ?: return@mapNotNull null
+        val f = e.optString("fTime")
+        val t = e.optString("eTime")
+        val tips = e.optString("tips")
+        val times: JSONArray = e.optJSONArray("times") ?: JSONArray()
+        val timeList = (0 until times.length()).mapNotNull { times.optString(it).takeIf { s -> s.isNotBlank() } }
+        buildString {
+            append("$f – $t")
+            if (tips.isNotBlank()) append("（$tips）")
+            if (timeList.isNotEmpty()) append("\n${timeList.joinToString("　")}")
         }
-        is JSONObject -> t.keys().asSequence().sorted().map { k -> "$k：${t.optString(k)}" }.toList()
-        else -> emptyList()
     }
 }
 

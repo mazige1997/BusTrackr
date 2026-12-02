@@ -118,7 +118,9 @@ fun NearbyScreen(vm: AppViewModel) {
                         if (stop.isSubway) {
                             Text("地铁 ", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                         }
-                        Text("${stop.distance} m", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (stop.distance > 0) {
+                            Text("${stop.distance} m", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                     MetroChips(stop.metros)
                     Spacer(Modifier.height(6.dp))
@@ -183,7 +185,8 @@ private fun PlatformCard(platform: Platform, onOpenLine: (String) -> Unit) {
         Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(platform.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                if (platform.distance > 0) {
+                // 上游 phyStnDetail 的 distance 常为异常大数（如 12534524），只显示合理值（站台间 <2km）
+                if (platform.distance in 1..2000) {
                     Text("${platform.distance} m", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }

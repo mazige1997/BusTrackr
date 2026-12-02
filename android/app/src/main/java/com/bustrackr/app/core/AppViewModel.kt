@@ -206,7 +206,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun openStop(physicalId: String, namesakeId: String, name: String) = launchSafe {
         try {
             _ui.update { it.copy(busy = true, stopName = name, stopPhysicalId = physicalId, stopNamesake = namesakeId, error = "") }
-            val platforms = repo.stopDetail(_ui.value.cityId, physicalId, namesakeId)
+            val state = _ui.value
+            val platforms = repo.stopDetail(state.cityId, physicalId, namesakeId, state.lastLat, state.lastLng)
             AppLogger.log(getApplication(), "stop", "站=$name phy=$physicalId 平台=${platforms.size}")
             _ui.update { it.copy(platforms = platforms, busy = false) }
         } catch (e: Throwable) {
@@ -244,7 +245,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             state.tab == 0 && state.stopName.isBlank() && state.query.isBlank() -> loadNearby()
             state.stopName.isNotBlank() && state.stopPhysicalId.isNotBlank() && !state.busy -> {
                 try {
-                    val fresh = repo.stopDetail(state.cityId, state.stopPhysicalId, state.stopNamesake)
+                    val fresh = repo.stopDetail(state.cityId, state.stopPhysicalId, state.stopNamesake, state.lastLat, state.lastLng)
                     // 基于最新状态原子更新：上游偶发返回空时不覆盖既有数据，避免站点详情"闪没"
                     _ui.update { cur ->
                         if (fresh.isNotEmpty() || cur.platforms.isEmpty()) cur.copy(platforms = fresh)

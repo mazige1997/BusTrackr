@@ -472,6 +472,25 @@ pub fn timetable(city: &str, line_id: &str, line_no: &str, direction: i64) -> Re
         true,
     )?;
     let kind = num(&raw, "timeTableType") as i64;
+    let tt = raw.get("timetable").cloned().unwrap_or(Value::Null);
+
+    // 上游 timetable 是对象：depTitle/tip + 分时段组（fTime–eTime、depIntervalTips、times[]）。
+    // 在内核侧规范化为结构化行，避免把原始 JSON 直接暴露给 UI。
+    let mut title = String::new();
+    let mut tip = String::new();
+    let mut rows: Vec<Value> = Vec::new();
+    if tt.is_object() {
+        title = s(&tt, "depTitle");
+        tip = s_or(&tt, "tip", "");
+        for g in arr(&tt, "timetable") {
+            rows.push(json!({
+                "fTime": s(g, "fTime"),
+                "eTime": s(g, "eTime"),
+                "tips": s_or(g, "depIntervalTips", ""),
+                "times": g.get("times").cloned().unwrap_or(Value::Null),
+            }));
+        }
+    }
     Ok(json!({
         "line": {
             "lineId": s(&raw["line"], "lineId"), "name": s(&raw["line"], "name"),
@@ -480,6 +499,9 @@ pub fn timetable(city: &str, line_id: &str, line_no: &str, direction: i64) -> Re
         },
         "timeTableType": kind,
         "mode": if kind == 1 { "scheduled" } else if kind == 2 { "interval" } else { "unknown" },
-        "timetable": raw.get("timetable").cloned().unwrap_or(Value::Null),
+        "title": title,
+        "tip": tip,
+        "rows": rows,
+        "note": if kind == 2 { "该线路按固定间隔发车，上游不提供逐班时刻。" } else { "" },
     }))
 }
