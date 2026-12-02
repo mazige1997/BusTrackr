@@ -139,7 +139,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val line = platforms.asSequence().flatMap { it.lines.asSequence() }.firstOrNull { it.lineId == lineId } ?: return
         val sec = line.buses.minOfOrNull { it.travelTime } ?: return
         if (sec in 0L..state.reminderMinutes * 60L) {
-            fireReminder(line.name, line.endSn, (sec / 60).coerceAtLeast(1))
+            fireReminder(line.name, line.endSn, (sec / 60L).toInt().coerceAtLeast(1))
         }
     }
 
