@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 车身 -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M33,34h42a8,8 0 0,1 8,8v26a5,5 0 0,1 -5,5H30a5,5 0 0,1 -5,-5V42a8,8 0 0,1 8,-8z" />
+    <!-- 车窗 -->
+    <path
+        android:fillColor="#FF2459C8"
+        android:pathData="M34,44h40v14H34z" />
+    <!-- 车轮 -->
+    <path
+        android:fillColor="#FF3DDC97"
+        android:pathData="M38,73a6,6 0 1,0 12,0a6,6 0 1,0 -12,0zM58,73a6,6 0 1,0 12,0a6,6 0 1,0 -12,0z" />
+</vector>

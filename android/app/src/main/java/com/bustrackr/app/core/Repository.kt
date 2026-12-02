@@ -1,0 +1,57 @@
+package com.bustrackr.app.core
+
+import org.json.JSONArray
+import java.net.URLEncoder
+
+/** 只负责把 JNI 返回的 JSON 转成模型；无网络库、无反射。 */
+class Repository {
+
+    suspend fun status(forceMock: Boolean? = null): Status {
+        val q = forceMock?.let { "forceMock=${if (it) 1 else 0}" }.orEmpty()
+        return Status(RustBridge.call("/api/status", q))
+    }
+
+    suspend fun hubs(): List<Hub> =
+        RustBridge.call("/api/hubs").optJSONArray("hubs").orEmpty().map(::Hub)
+
+    suspend fun search(cityId: String, keyword: String): SearchResult =
+        SearchResult(RustBridge.call("/api/search", "cityId=$cityId&q=${enc(keyword)}"))
+
+    suspend fun lineDetail(cityId: String, lineId: String, targetOrder: Int = 0): LineDetail {
+        val q = "cityId=$cityId&targetOrder=$targetOrder"
+        return LineDetail(RustBridge.call("/api/line/${enc(lineId)}", q))
+    }
+
+    suspend fun realtime(cityId: String, lineId: String, targetOrder: Int): List<Bus> {
+        val q = "cityId=$cityId&targetOrder=$targetOrder"
+        val json = RustBridge.call("/api/line/${enc(lineId)}/realtime", q)
+        val array: JSONArray = json.optJSONArray("buses") ?: JSONArray()
+        return (0 until array.length()).mapNotNull { array.optJSONObject(it) }.map(::Bus)
+    }
+
+    suspend fun nearby(cityId: String, lat: Double, lng: Double): List<NearbyStop> {
+        val json = RustBridge.call("/api/nearby", "cityId=$cityId&lat=$lat&lng=$lng&limit=8")
+        return (json.optJSONArray("stops") ?: JSONArray()).let { a ->
+            (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map(::NearbyStop)
+        }
+    }
+
+    suspend fun stopDetail(cityId: String, physicalId: String): List<Platform> {
+        val json = RustBridge.call("/api/stop/${enc(physicalId)}", "cityId=$cityId")
+        return (json.optJSONArray("stations") ?: JSONArray()).let { a ->
+            (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map(::Platform)
+        }
+    }
+
+    companion object {
+        private fun enc(v: String): String = URLEncoder.encode(v, "UTF-8")
+
+        /** 离线定位用的城市中心，实时接口可用时由 nearby 覆盖。 */
+        val CENTERS: Map<String, Pair<Double, Double>> = mapOf(
+            "053" to (38.0450 to 114.4900),
+            "034" to (31.2304 to 121.4737),
+            "027" to (39.9087 to 116.3975),
+            "155" to (30.2762 to 120.1642),
+        )
+    }
+}

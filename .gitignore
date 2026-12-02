@@ -1,0 +1,37 @@
+# 构建产物与工具链（不入库）
+tools/
+dist-exe/
+android/build/
+android/dist/*.idsig
+*.zip
+*.rar
+*.7z
+*.exe
+!android/dist/*.apk
+
+# 生成文件
+server/embedded-assets.generated.js
+tools/exe-build/
+
+# 依赖
+node_modules/
+npm-debug.log*
+
+# QA 截图（保留脚本）
+qa/*.png
+
+# 系统/编辑器
+.DS_Store
+Thumbs.db
+*.log
+.idea/
+.vscode/
+
+# 本地会话数据
+.workbuddy/
+
+# Gradle/Rust 构建产物（CI 重新生成）
+android/.gradle/
+android/app/build/
+android/rust/target/
+android/app/src/main/jniLibs/

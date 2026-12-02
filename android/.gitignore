@@ -1,0 +1,17 @@
+# Gradle
+.gradle/
+build/
+app/build/
+local.properties
+
+# Rust
+rust/target/
+
+# 构建产物（CI 重新生成）
+app/src/main/jniLibs/
+dist/
+
+# IDE
+.idea/
+*.iml
+.DS_Store

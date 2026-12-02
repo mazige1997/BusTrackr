@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BusTrackr 追客 · 实时公交看板</title>
+  <link rel="stylesheet" href="lib/leaflet.css" />
+  <link rel="stylesheet" href="app.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- 顶部状态条 -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark">◉</span>
+        <span class="brand-name">BusTrackr</span>
+        <span class="brand-sub">追客 · 实时公交看板</span>
+      </div>
+
+      <div class="topbar-center">
+        <label class="field">
+          <span class="field-label">城市</span>
+          <select id="citySelect"></select>
+        </label>
+        <div class="line-chip-wrap">
+          <div class="current-line" id="currentLineChip">未选择线路</div>
+          <button class="star-btn" id="favLineBtn" title="收藏 / 取消收藏" hidden>☆</button>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <div class="source-badge" id="sourceBadge" title="数据来源">
+          <span class="dot"></span><span class="txt">连接中…</span>
+        </div>
+        <div class="refresh-indicator" id="refreshIndicator">
+          <span class="spin">⟳</span><span class="txt">自动刷新</span>
+        </div>
+        <button class="theme-toggle" id="themeToggle" title="切换日间/夜间模式">
+          <span class="theme-icon">🌙</span>
+        </button>
+        <button class="theme-toggle" id="notifyToggle" title="到站提醒开关">🔕</button>
+        <button class="metro-btn" id="metroBtn" title="查看地铁线网示意图">地铁线网</button>
+        <div class="clock" id="clock">--:--:--</div>
+      </div>
+    </header>
+
+    <main class="layout">
+      <!-- 左栏：搜索 + 结果 -->
+      <aside class="panel panel-left">
+        <div class="search-box">
+          <span class="search-icon">⌕</span>
+          <input
+            id="searchInput"
+            type="text"
+            placeholder="搜索线路 / 站点（支持拼音首字母，如 rmgc）"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <kbd class="search-kbd">/</kbd>
+        </div>
+
+        <div class="search-hint" id="searchHint">
+          输入关键词开始搜索，或从下方常用线路选择
+        </div>
+
+        <div class="search-results" id="searchResults"></div>
+
+        <div class="section" id="favSection" hidden>
+          <div class="section-title">我的收藏</div>
+          <div class="fav-list" id="favList"></div>
+        </div>
+
+        <div class="section" id="quickSection">
+          <div class="section-title">快捷入口</div>
+          <div class="quick-list" id="quickList"></div>
+        </div>
+
+        <div class="section" id="nearbySection">
+          <div class="section-title">附近站点 <button class="mini-btn" id="nearbyRefresh">刷新</button></div>
+          <div class="nearby-list" id="nearbyList"></div>
+        </div>
+      </aside>
+
+      <!-- 中栏：线路走向图 -->
+      <section class="panel panel-center">
+        <div class="panel-head">
+          <div class="panel-head-main">
+            <h2 id="routeTitle">线路走向图</h2>
+            <div class="panel-head-sub" id="routeSubtitle">选择一条线路查看在途车辆与到站预测</div>
+          </div>
+          <div class="panel-head-actions">
+            <div class="seg" id="viewModeSeg">
+              <button class="seg-btn active" data-mode="horizontal">横向轨道</button>
+              <button class="seg-btn" data-mode="vertical">纵向时间轴</button>
+              <button class="seg-btn" data-mode="map">地图</button>
+            </div>
+            <div class="seg" id="directionSeg" hidden>
+              <button class="seg-btn active" data-dir="0">上行</button>
+              <button class="seg-btn" data-dir="1">下行</button>
+            </div>
+            <button class="mini-btn" id="ttBtn" hidden>时刻表</button>
+          </div>
+        </div>
+
+        <div class="route-stage" id="routeStage">
+          <div class="route-empty" id="routeEmpty">
+            <div class="route-empty-icon">🚏</div>
+            <div class="route-empty-title">等待选择线路</div>
+            <div class="route-empty-desc">左侧搜索线路号（如 <b>71</b>），或点击常用入口</div>
+          </div>
+
+          <!-- 横向轨道 -->
+          <div class="track-horizontal" id="trackHorizontal" hidden>
+            <div class="track-scroll" id="trackScroll">
+              <div class="track-rail" id="trackRail"></div>
+            </div>
+            <div class="track-legend">
+              <span><i class="lg lg-bus"></i>在途车辆</span>
+              <span><i class="lg lg-stop"></i>站点</span>
+              <span><i class="lg lg-me"></i>候车站</span>
+              <span><i class="lg lg-metro"></i>地铁换乘</span>
+            </div>
+          </div>
+
+          <!-- 纵向时间轴 -->
+          <div class="track-vertical" id="trackVertical" hidden>
+            <div class="timeline" id="timeline"></div>
+          </div>
+
+          <!-- 地图 -->
+          <div class="track-map" id="trackMap" hidden>
+            <div class="map-shell">
+              <div id="mapCanvas"></div>
+              <div class="map-controls">
+                <button class="map-toggle" id="metroToggleBtn" title="在地图上叠加地铁线网">地铁线网</button>
+              </div>
+              <div class="map-attr">© 高德地图 · 车辆为实时位置</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 右栏：车队雷达 -->
+      <aside class="panel panel-right">
+        <div class="panel-head">
+          <div class="panel-head-main">
+            <h2>车队雷达</h2>
+            <div class="panel-head-sub" id="radarSubtitle">全线在途车辆 · 按距候车站距离排序</div>
+          </div>
+          <div class="radar-count" id="radarCount">0 辆</div>
+        </div>
+
+        <div class="track-card" id="trackCard" hidden>
+          <div class="tc-head">
+            <span class="tc-live"><i></i>追踪中</span>
+            <span class="tc-line" id="tcLine">—</span>
+          </div>
+          <div class="tc-main">
+            <div class="tc-eta" id="tcEta">—</div>
+            <div class="tc-meta" id="tcMeta">—</div>
+          </div>
+        </div>
+
+        <div class="waiting-bar" id="waitingBar" hidden>
+          <span class="waiting-label">候车站</span>
+          <select id="waitingStopSelect"></select>
+        </div>
+
+        <div class="radar-list" id="radarList">
+          <div class="radar-empty">选择线路后，这里显示车队雷达</div>
+        </div>
+
+        <div class="radar-foot">
+          <div class="cap-legend">
+            <span><i class="cap cap-0"></i>舒适</span>
+            <span><i class="cap cap-1"></i>适中</span>
+            <span><i class="cap cap-2"></i>拥挤</span>
+          </div>
+          <div class="eta-note" id="etaNote">倒计时每秒更新</div>
+        </div>
+      </aside>
+    </main>
+
+    <!-- 时刻表浮层 -->
+    <div class="modal" id="ttModal" hidden>
+      <div class="modal-mask"></div>
+      <div class="modal-box">
+        <div class="modal-head">
+          <div>
+            <h2 id="ttTitle">时刻表</h2>
+            <div class="modal-sub" id="ttSubtitle"></div>
+          </div>
+          <button class="icon-btn" id="ttClose">✕</button>
+        </div>
+        <div class="tt-body" id="ttBody"></div>
+      </div>
+    </div>
+
+    <!-- 地铁线网浮层 -->
+    <div class="modal" id="metroModal" hidden>
+      <div class="modal-mask"></div>
+      <div class="modal-box modal-wide">
+        <div class="modal-head">
+          <div>
+            <h2>地铁线网图</h2>
+            <div class="modal-sub" id="metroSubtitle">线网示意图 · 换乘站自动标注</div>
+          </div>
+          <div class="modal-head-side">
+            <select id="metroCitySelect"></select>
+            <button class="icon-btn" id="metroClose">✕</button>
+          </div>
+        </div>
+        <div class="metro-canvas" id="metroCanvas"></div>
+        <div class="metro-station-bar" id="metroStationBar"></div>
+        <div class="metro-foot">线网为示意图数据（教学演示），实际运营以官方发布为准</div>
+      </div>
+    </div>
+
+    <!-- 多站台枢纽浮层 -->
+    <div class="modal" id="hubModal" hidden>
+      <div class="modal-mask"></div>
+      <div class="modal-box">
+        <div class="modal-head">
+          <div>
+            <h2 id="hubTitle">站点枢纽</h2>
+            <div class="modal-sub" id="hubSubtitle">多物理站台 · 地铁换乘指引</div>
+          </div>
+          <button class="icon-btn" id="hubClose">✕</button>
+        </div>
+        <div class="hub-grid">
+          <div class="hub-stations" id="hubStations"></div>
+          <div class="hub-body" id="hubBody"></div>
+        </div>
+        <div class="metro-foot" id="hubFoot">选择左侧站点查看途经线路</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+
+  <script src="lib/leaflet.js"></script>
+  <script src="map-view.js"></script>
+  <script src="pinyin.js"></script>
+  <script src="simulator.js"></script>
+  <script src="mock-client.js"></script>
+  <script src="metro-data.js"></script>
+  <script src="metro-map.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

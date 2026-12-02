@@ -1,0 +1,180 @@
+package com.bustrackr.app.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.bustrackr.app.core.AppViewModel
+import com.bustrackr.app.core.Platform
+import com.bustrackr.app.core.StopLine
+
+@Composable
+fun NearbyScreen(vm: AppViewModel) {
+    val ui by vm.ui.collectAsStateWithLifecycle()
+    LazyColumn(Modifier.fillMaxSize()) {
+        item { SectionTitle("附近站点 · ${ui.nearby.size}") }
+        if (ui.nearby.isEmpty()) {
+            item { EmptyHint("正在定位附近的候车站…") }
+        }
+        items(ui.nearby, key = { it.id + it.name }) { stop ->
+            Card(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                onClick = { vm.openStop(stop.physicalId ?: stop.id, stop.name) },
+            ) {
+                Column(Modifier.padding(14.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(stop.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                        Text("${stop.distance} m", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    MetroChips(stop.metros)
+                    Spacer(Modifier.height(6.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(stop.lines.take(8), key = { it.lineId }) { line ->
+                            FilterChip(
+                                selected = false,
+                                onClick = { vm.selectLine(line.lineId) },
+                                label = { Text(line.name, style = MaterialTheme.typography.labelMedium) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun HubScreen(vm: AppViewModel) {
+    val ui by vm.ui.collectAsStateWithLifecycle()
+    LazyColumn(Modifier.fillMaxSize()) {
+        if (ui.stopName.isNotBlank()) {
+            item {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("枢纽 · ${ui.stopName}", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { vm.openStop("", "") }) { Text("返回") }
+                }
+            }
+            if (ui.platforms.isEmpty()) {
+                item { EmptyHint("该站点暂无多站台数据") }
+            }
+            items(ui.platforms, key = { it.id }) { platform ->
+                PlatformCard(platform)
+            }
+        } else {
+            item { SectionTitle("多站台枢纽 · ${ui.hubs.size}") }
+            items(ui.hubs, key = { it.physicalId }) { hub ->
+                Card(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                    onClick = { vm.openStop(hub.physicalId, hub.name) },
+                ) {
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(hub.name, style = MaterialTheme.typography.titleMedium)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlatformCard(platform: Platform) {
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    ) {
+        Column(Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(platform.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                Text("${platform.distance} m", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (platform.note.isNotBlank()) {
+                Text(platform.note, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            MetroChips(platform.metros)
+            Spacer(Modifier.height(6.dp))
+            platform.lines.forEach { line -> LineRow(line) }
+        }
+    }
+}
+
+@Composable
+private fun LineRow(line: StopLine) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(line.name, style = MaterialTheme.typography.titleMedium)
+            Text("${line.startSn} → ${line.endSn}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        val next = line.buses.filter { it.travelTime > 0 }.minByOrNull { it.travelTime }
+        Text(
+            next?.let { "${it.travelTime / 60}分" } ?: "暂无车",
+            style = MaterialTheme.typography.labelMedium,
+            color = if (next != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+        )
+    }
+}
+
+@Composable
+fun AboutScreen(vm: AppViewModel) {
+    val ui by vm.ui.collectAsStateWithLifecycle()
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        item {
+            Spacer(Modifier.height(12.dp))
+            Text("追客 BusTrackr", style = MaterialTheme.typography.headlineMedium)
+            Text("Material 3 · Jetpack Compose · Rust", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(18.dp))
+        }
+        item {
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("数据源：${ui.status?.mode ?: "连接中"}", style = MaterialTheme.typography.titleMedium)
+                    Text(ui.status?.reason ?: "正在探测车来了接口…", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("仅用模拟数据", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                        Switch(checked = ui.status?.forceMock == true, onCheckedChange = { vm.setForceMock(it) })
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+        item {
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("外观", style = MaterialTheme.typography.titleMedium)
+                    Text("当前：${when (ui.theme) { "light" -> "浅色"; "dark" -> "深色"; else -> "跟随系统" }}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    TextButton(onClick = vm::toggleTheme) { Text("切换主题") }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+        item {
+            Text("构建信息", style = MaterialTheme.typography.titleMedium)
+            Text("Rust 内核 v${vm.nativeVersion}", style = MaterialTheme.typography.bodyMedium)
+            Text("签名：公开调试密钥（见 android/signing/README.md）", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(20.dp))
+            Text("实时数据来自车来了公开接口，仅供学习与技术交流。", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+        }
+    }
+}

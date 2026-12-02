@@ -1,0 +1,215 @@
+package com.bustrackr.app.core
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class UiState(
+    val theme: String = "system",
+    val status: Status? = null,
+    val cityId: String = "053",
+    val query: String = "",
+    val search: SearchResult? = null,
+    val searching: Boolean = false,
+    val selectedLineId: String? = null,
+    val detail: LineDetail? = null,
+    val targetOrder: Int = 1,
+    val reverseId: String? = null,
+    val routeMode: Int = 0, // 0 横向轨道，1 纵向时间轴
+    val tab: Int = 0, // 0 搜索，1 附近，2 枢纽，3 关于
+    val hubs: List<Hub> = emptyList(),
+    val nearby: List<NearbyStop> = emptyList(),
+    val stopName: String = "",
+    val platforms: List<Platform> = emptyList(),
+    val busy: Boolean = false,
+    val error: String = "",
+)
+
+class AppViewModel(app: Application) : AndroidViewModel(app) {
+    private val repo = Repository()
+    private val prefs = app.getSharedPreferences("bustrackr", Application.MODE_PRIVATE)
+    private val _ui = MutableStateFlow(
+        UiState(
+            theme = prefs.getString("theme", "system") ?: "system",
+            cityId = prefs.getString("cityId", "053") ?: "053",
+        )
+    )
+    val ui: StateFlow<UiState> = _ui.asStateFlow()
+    val nativeVersion: String = RustBridge.version
+
+    private var searchJob: Job? = null
+
+    init {
+        refresh()
+    }
+
+    private fun fail(e: Throwable) {
+        _ui.update { it.copy(busy = false, searching = false, error = e.message ?: "请求失败") }
+    }
+
+    fun dismissError() = _ui.update { it.copy(error = "") }
+
+    fun setCity(id: String) {
+        prefs.edit().putString("cityId", id).apply()
+        _ui.update {
+            it.copy(cityId = id, query = "", search = null, nearby = emptyList(), platforms = emptyList())
+        }
+        launchSafe { loadNearby() }
+    }
+
+    fun setQuery(text: String) {
+        _ui.update { it.copy(query = text) }
+        searchJob?.cancel()
+        if (text.isBlank()) {
+            _ui.update { it.copy(search = null, searching = false) }
+            return
+        }
+        searchJob = viewModelScope.launch {
+            delay(220)
+            _ui.update { it.copy(searching = true) }
+            try {
+                val result = repo.search(_ui.value.cityId, text.trim())
+                _ui.update { it.copy(search = result, searching = false, error = "") }
+            } catch (e: Throwable) {
+                fail(e)
+            }
+        }
+    }
+
+    fun setTab(tab: Int) {
+        _ui.update { it.copy(tab = tab) }
+        if (tab == 1) launchSafe { loadNearby() }
+        if (tab == 2 && _ui.value.hubs.isEmpty()) launchSafe { loadHubs() }
+    }
+
+    fun setRouteMode(mode: Int) = _ui.update { it.copy(routeMode = mode) }
+
+    fun toggleTheme() {
+        val next = when (_ui.value.theme) {
+            "light" -> "dark"
+            "dark" -> "system"
+            else -> "light"
+        }
+        prefs.edit().putString("theme", next).apply()
+        _ui.update { it.copy(theme = next) }
+    }
+
+    fun setForceMock(value: Boolean) = launchSafe {
+        try {
+            val status = repo.status(value)
+            _ui.update { it.copy(status = status, error = "") }
+            refreshData()
+        } catch (e: Throwable) {
+            fail(e)
+        }
+    }
+
+    fun selectLine(lineId: String) = launchSafe {
+        try {
+            _ui.update { it.copy(busy = true, selectedLineId = lineId, error = "") }
+            val detail = repo.lineDetail(_ui.value.cityId, lineId)
+            _ui.update {
+                it.copy(
+                    detail = detail,
+                    targetOrder = detail.targetOrder,
+                    reverseId = detail.reverseId,
+                    busy = false,
+                )
+            }
+        } catch (e: Throwable) {
+            fail(e)
+        }
+    }
+
+    fun closeLine() = _ui.update { it.copy(selectedLineId = null, detail = null) }
+
+    fun selectStation(order: Int) = launchSafe {
+        _ui.update { it.copy(targetOrder = order) }
+        val id = _ui.value.selectedLineId ?: return@launchSafe
+        try {
+            val buses = repo.realtime(_ui.value.cityId, id, order)
+            _ui.update { state ->
+                state.copy(detail = state.detail?.copy(buses = buses, targetOrder = order))
+            }
+        } catch (e: Throwable) {
+            fail(e)
+        }
+    }
+
+    fun reverseLine() {
+        val id = _ui.value.reverseId ?: return
+        selectLine(id)
+    }
+
+    fun openStop(physicalId: String, name: String) = launchSafe {
+        try {
+            _ui.update { it.copy(busy = true, tab = 2, stopName = name, error = "") }
+            val platforms = repo.stopDetail(_ui.value.cityId, physicalId)
+            _ui.update { it.copy(platforms = platforms, busy = false) }
+        } catch (e: Throwable) {
+            fail(e)
+        }
+    }
+
+    /** 页面可见时由 Activity 每 15 秒调用一次。 */
+    fun refresh() = launchSafe {
+        try {
+            val status = repo.status()
+            _ui.update { it.copy(status = status, error = "") }
+            refreshData()
+        } catch (e: Throwable) {
+            fail(e)
+        }
+    }
+
+    private suspend fun refreshData() {
+        val state = _ui.value
+        when {
+            state.selectedLineId != null && state.detail != null -> {
+                val detail = repo.lineDetail(state.cityId, state.selectedLineId!!, state.targetOrder)
+                _ui.update { it.copy(detail = detail) }
+            }
+            state.tab == 1 -> loadNearby()
+            state.tab == 2 && state.stopName.isNotBlank() -> {
+                val id = state.platforms.firstOrNull()?.id
+                if (id != null) _ui.update { it.copy(platforms = repo.stopDetail(state.cityId, id)) }
+            }
+        }
+    }
+
+    private suspend fun loadNearby() {
+        val state = _ui.value
+        val center = Repository.CENTERS[state.cityId] ?: (31.2304 to 121.4737)
+        try {
+            val stops = repo.nearby(state.cityId, center.first, center.second)
+            _ui.update { it.copy(nearby = stops) }
+        } catch (e: Throwable) {
+            fail(e)
+        }
+    }
+
+    private suspend fun loadHubs() {
+        try {
+            _ui.update { it.copy(hubs = repo.hubs()) }
+        } catch (e: Throwable) {
+            fail(e)
+        }
+    }
+
+    private fun launchSafe(block: suspend () -> Unit) {
+        viewModelScope.launch {
+            try {
+                block()
+            } catch (e: Throwable) {
+                fail(e)
+            }
+        }
+    }
+}

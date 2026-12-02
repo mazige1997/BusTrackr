@@ -1,0 +1,222 @@
+//! BusTrackr 原生内核：Kotlin 只负责界面，所有数据协议、搜索与降级逻辑都在 Rust。
+//! JNI 接口故意保持极简：dispatch(path, query) -> JSON 字符串。
+
+mod json;
+mod live;
+mod mock;
+mod pinyin;
+mod provider;
+
+use jni::objects::{JClass, JString};
+use jni::sys::jstring;
+use jni::JNIEnv;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+
+struct Query(HashMap<String, String>);
+
+impl Query {
+    fn parse(raw: &str) -> Self {
+        let mut map = HashMap::new();
+        for pair in raw.split('&') {
+            if pair.is_empty() {
+                continue;
+            }
+            let mut it = pair.splitn(2, '=');
+            let k = it.next().unwrap_or("");
+            let v = it.next().unwrap_or("");
+            map.insert(decode(k), decode(v));
+        }
+        Self(map)
+    }
+
+    fn get(&self, key: &str) -> &str {
+        self.0.get(key).map(String::as_str).unwrap_or("")
+    }
+
+    fn int(&self, key: &str) -> Option<i64> {
+        self.get(key).parse::<i64>().ok()
+    }
+
+    fn usize(&self, key: &str) -> Option<usize> {
+        self.int(key).map(|v| v.max(0) as usize)
+    }
+}
+
+fn decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b'%' if i + 2 < bytes.len() => {
+                let hex = &input[i + 1..i + 3];
+                if let Ok(v) = u8::from_str_radix(hex, 16) {
+                    out.push(v);
+                }
+                i += 3;
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn route(path: &str, q: &Query) -> Value {
+    if path == "/api/status" {
+        match q.get("forceMock") {
+            "1" => provider::set_force_mock(true),
+            "0" => provider::set_force_mock(false),
+            _ => {}
+        }
+        return provider::status();
+    }
+    if path == "/api/cities" {
+        return provider::cities();
+    }
+    if path == "/api/hubs" {
+        return provider::hubs();
+    }
+    if path == "/api/search" {
+        return provider::search(q.get("cityId"), q.get("q"));
+    }
+    if path == "/api/nearby" {
+        return provider::nearby(
+            q.get("cityId"),
+            q.get("lat"),
+            q.get("lng"),
+            q.usize("limit").unwrap_or(8).min(30),
+        );
+    }
+    if path == "/api/timetable" {
+        return provider::timetable(
+            q.get("cityId"),
+            q.get("lineId"),
+            q.get("lineNo"),
+            q.int("direction").unwrap_or(0),
+        );
+    }
+    if let Some(rest) = path.strip_prefix("/api/stop/") {
+        return provider::stop_detail(
+            q.get("cityId"),
+            rest,
+            q.get("namesakeStId"),
+            q.get("lat"),
+            q.get("lng"),
+        );
+    }
+    if let Some(rest) = path.strip_prefix("/api/line/") {
+        if let Some(id) = rest.strip_suffix("/realtime") {
+            return provider::line_realtime(
+                q.get("cityId"),
+                id,
+                q.int("targetOrder").unwrap_or(0),
+                q.get("stationId"),
+                q.get("lat"),
+                q.get("lng"),
+            );
+        }
+        if let Some(id) = rest.strip_suffix("/route") {
+            return provider::line_route(q.get("cityId"), id);
+        }
+        return provider::line_detail(
+            q.get("cityId"),
+            rest,
+            q.usize("targetOrder"),
+            q.get("lat"),
+            q.get("lng"),
+        );
+    }
+    json!({ "error": "unknown endpoint", "path": path })
+}
+
+pub fn dispatch(path: &str, query: &str) -> String {
+    let q = Query::parse(query);
+    serde_json::to_string(&route(path, &q)).unwrap_or_else(|_| "{\"error\":\"serialize\"}".into())
+}
+
+#[no_mangle]
+pub extern "C" fn Java_com_bustrackr_app_core_RustBridge_nativeDispatch(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    path: JString<'_>,
+    query: JString<'_>,
+) -> jstring {
+    let p: String = env
+        .get_string(&path)
+        .map(|s| s.into())
+        .unwrap_or_default();
+    let q: String = env
+        .get_string(&query)
+        .map(|s| s.into())
+        .unwrap_or_default();
+    let out = dispatch(&p, &q);
+    env.new_string(out)
+        .map(|s| s.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "C" fn Java_com_bustrackr_app_core_RustBridge_nativeVersion(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+) -> jstring {
+    env.new_string(env!("CARGO_PKG_VERSION"))
+        .map(|s| s.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mock_status_and_search() {
+        let status: Value = serde_json::from_str(&dispatch("/api/status", "forceMock=1")).unwrap();
+        assert_eq!(status["mode"], "mock");
+        assert!(status["cities"].as_array().unwrap().len() >= 4);
+
+        let found: Value = serde_json::from_str(&dispatch("/api/search", "cityId=034&q=rmgc")).unwrap();
+        assert!(found["stations"].as_array().unwrap().iter().any(|s| s["sn"] == "人民广场"));
+    }
+
+    #[test]
+    fn mock_line_and_stop() {
+        let detail: Value = serde_json::from_str(&dispatch(
+            "/api/line/sim-sh-71",
+            "cityId=034&targetOrder=3",
+        ))
+        .unwrap();
+        assert_eq!(detail["targetOrder"], 3);
+        assert!(detail["buses"].as_array().unwrap().len() >= 3);
+        assert!(detail["stations"].as_array().unwrap().len() >= 16);
+
+        let stop: Value = serde_json::from_str(&dispatch(
+            "/api/stop/sim-hub-rmgc",
+            "cityId=034",
+        ))
+        .unwrap();
+        assert_eq!(stop["stations"].as_array().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn hub_catalog() {
+        let out: Value = serde_json::from_str(&dispatch("/api/hubs", "")).unwrap();
+        let hubs = out["hubs"].as_array().unwrap();
+        assert_eq!(hubs.len(), 7);
+        assert!(hubs.iter().any(|h| h["sn"] == "人民广场" && h["cityId"] == "034"));
+    }
+
+    #[test]
+    fn query_decode() {
+        let q = Query::parse("cityId=034&q=%E4%BA%BA%E6%B0%91%E5%B9%BF%E5%9C%BA+%E7%AB%99");
+        assert_eq!(q.get("q"), "人民广场 站");
+    }
+}
