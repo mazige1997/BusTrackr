@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -125,7 +125,8 @@ fun EtaText(eta: Eta?, now: Long, size: Int = 15) {
 fun MetroChips(metros: List<Metro>) {
     if (metros.isEmpty()) return
     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        items(metros, key = { it.name + it.lineNo }) { metro ->
+        // 实时数据里地铁名可能重复，用下标做 key 避免 "Key was already used" 崩溃
+        itemsIndexed(metros) { index, metro ->
             SuggestionChip(
                 onClick = {},
                 label = { Text(metro.lineNo.ifBlank { metro.name }, style = MaterialTheme.typography.labelSmall) },

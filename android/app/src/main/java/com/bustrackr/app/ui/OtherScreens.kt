@@ -13,7 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -90,11 +90,12 @@ fun NearbyScreen(vm: AppViewModel) {
         if (ui.nearby.isEmpty()) {
             item { EmptyHint("正在查找附近的候车站…") }
         }
-        items(ui.nearby, key = { it.id + it.name }) { stop ->
+        // 实时数据下 sId 可能重复，用下标做 key 防 Compose 崩溃
+        itemsIndexed(ui.nearby) { _, stop ->
             Card(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                onClick = { vm.openStop(stop.physicalId ?: stop.id, stop.name) },
+                onClick = { vm.openStop(stop.physicalId ?: stop.id, stop.namesakeId ?: "", stop.name) },
             ) {
                 Column(Modifier.padding(14.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -104,7 +105,7 @@ fun NearbyScreen(vm: AppViewModel) {
                     MetroChips(stop.metros)
                     Spacer(Modifier.height(6.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(stop.lines.take(8), key = { it.lineId }) { line ->
+                        itemsIndexed(stop.lines.take(8)) { _, line ->
                             FilterChip(
                                 selected = false,
                                 onClick = { vm.selectLine(line.lineId) },
@@ -126,22 +127,22 @@ fun HubScreen(vm: AppViewModel) {
             item {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("枢纽 · ${ui.stopName}", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { vm.openStop("", "") }) { Text("返回") }
+                    TextButton(onClick = { vm.openStop("", "", "") }) { Text("返回") }
                 }
             }
             if (ui.platforms.isEmpty()) {
                 item { EmptyHint("该站点暂无多站台数据") }
             }
-            items(ui.platforms, key = { it.id }) { platform ->
+            itemsIndexed(ui.platforms) { _, platform ->
                 PlatformCard(platform)
             }
         } else {
             item { SectionTitle("多站台枢纽 · ${ui.hubs.size}") }
-            items(ui.hubs, key = { it.physicalId }) { hub ->
+            itemsIndexed(ui.hubs) { _, hub ->
                 Card(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                    onClick = { vm.openStop(hub.physicalId, hub.name) },
+                    onClick = { vm.openStop(hub.physicalId, "", hub.name) },
                 ) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(hub.name, style = MaterialTheme.typography.titleMedium)
@@ -230,12 +231,12 @@ fun AboutScreen(vm: AppViewModel) {
                 Column(Modifier.padding(16.dp)) {
                     Text("日志", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "定位与接口调试日志，默认开启，保存在应用专属目录（卸载自动清除）：",
+                        "定位与接口调试日志，默认开启。保存在公共 Download 目录（文件管理器可直接取走）：",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        AppLogger.dir(context)?.absolutePath ?: "不可用",
+                        AppLogger.downloadDirHint(),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.outline,
                     )

@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -62,7 +62,7 @@ fun SearchScreen(vm: AppViewModel) {
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.padding(horizontal = 12.dp),
         ) {
-            items(cities, key = { it.id }) { city ->
+            itemsIndexed(cities) { _, city ->
                 FilterChip(
                     selected = city.id == ui.cityId,
                     onClick = { vm.setCity(city.id) },
@@ -106,13 +106,13 @@ fun SearchScreen(vm: AppViewModel) {
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
                     if (result.lines.isNotEmpty()) {
                         item { SectionTitle("线路 · ${result.lines.size}") }
-                        items(result.lines, key = { it.lineNo + it.lineId }) { line ->
+                        itemsIndexed(result.lines) { _, line ->
                             LineCard(line, vm::selectLine)
                         }
                     }
                     if (result.stations.isNotEmpty()) {
                         item { SectionTitle("站点 · ${result.stations.size}") }
-                        items(result.stations.take(20), key = { it.id }) { st ->
+                        itemsIndexed(result.stations.take(20)) { _, st ->
                             ResultCard(
                                 title = st.name,
                                 subtitle = "站点 · 点击查看途经线路",
@@ -122,7 +122,7 @@ fun SearchScreen(vm: AppViewModel) {
                     }
                     if (result.pois.isNotEmpty()) {
                         item { SectionTitle("地名") }
-                        items(result.pois.take(10), key = { it.name + it.address }) { poi ->
+                        itemsIndexed(result.pois.take(10)) { _, poi ->
                             ResultCard(
                                 title = poi.name,
                                 subtitle = listOf(poi.district, poi.address).filter { it.isNotBlank() }.joinToString(" · "),
@@ -174,7 +174,7 @@ private fun CityPickerDialog(
                     if (fullCities.isEmpty()) {
                         item { Text("正在加载城市列表…", style = MaterialTheme.typography.bodyMedium) }
                     }
-                    items(shown, key = { it.id }) { city ->
+                    itemsIndexed(shown) { _, city ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -207,7 +207,7 @@ private fun QuickStart(cityId: String, onQuery: (String) -> Unit) {
         SectionTitle("试试这些")
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val words = if (cityId == "034") listOf("71", "rmgc", "人民广场", "静安寺") else listOf("1路", "广场", "火车站", "rmgc")
-            items(words, key = { it }) { word ->
+            itemsIndexed(words) { _, word ->
                 SuggestionChip(onClick = { onQuery(word) }, label = { Text(word) })
             }
         }

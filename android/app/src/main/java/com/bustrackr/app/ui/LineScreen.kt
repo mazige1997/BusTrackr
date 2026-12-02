@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
@@ -88,7 +88,8 @@ fun LineScreen(vm: AppViewModel, now: Long) {
             horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
             modifier = Modifier.padding(horizontal = 12.dp),
         ) {
-            items(detail.stations, key = { it.id }) { st ->
+            // 实时数据下 sId 可能为空或重复，用下标做 key 防 "Key was already used" 崩溃
+            itemsIndexed(detail.stations) { _, st ->
                 FilterChip(
                     selected = st.order == target,
                     onClick = { vm.selectStation(st.order) },
@@ -109,8 +110,9 @@ fun LineScreen(vm: AppViewModel, now: Long) {
             TextButton(onClick = vm::refresh) { Text("刷新") }
         }
         LazyColumn(Modifier.fillMaxSize().weight(0.66f)) {
-            items(detail.buses, key = { it.id }) { bus ->
-                BusRow(bus, now)
+            // busId 在实时数据下可能为空/重复，用下标做 key 防 Compose 崩溃
+            itemsIndexed(detail.buses) { index, bus ->
+                BusRow(bus, now, Modifier.fillMaxWidth())
             }
         }
     }
@@ -163,7 +165,7 @@ private fun TrackView(detail: LineDetail, target: Int) {
 @Composable
 private fun TimelineView(detail: LineDetail, target: Int) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
-        items(detail.stations, key = { it.id }) { st: Station ->
+        itemsIndexed(detail.stations) { _, st: Station ->
             val selected = st.order == target
             Card(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),

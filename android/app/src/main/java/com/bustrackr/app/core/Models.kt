@@ -171,12 +171,14 @@ data class NearbyStop(
     val name: String,
     val distance: Long,
     val physicalId: String?,
+    val namesakeId: String?,
     val lines: List<StopLine>,
     val metros: List<Metro>,
 ) {
     constructor(o: JSONObject) : this(
         o.str("sId"), o.str("sn"), o.long("distance"),
         o.optString("physicalStId").ifBlank { null },
+        o.optString("namesakeStId").ifBlank { null },
         o.arr("lines").map(::StopLine),
         o.arr("subwayLines").map { Metro(it.str("name"), it.str("shortName"), it.optString("color").ifBlank { null }) },
     )

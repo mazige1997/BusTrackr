@@ -50,8 +50,11 @@ class Repository {
         }
     }
 
-    suspend fun stopDetail(cityId: String, physicalId: String): List<Platform> {
-        val json = RustBridge.call("/api/stop/${enc(physicalId)}", "cityId=$cityId")
+    suspend fun stopDetail(cityId: String, physicalId: String, namesakeId: String = ""): List<Platform> {
+        val json = RustBridge.call(
+            "/api/stop/${enc(physicalId)}",
+            "cityId=$cityId" + if (namesakeId.isBlank()) "" else "&namesakeStId=${enc(namesakeId)}",
+        )
         return (json.optJSONArray("stations") ?: JSONArray()).let { a ->
             (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map(::Platform)
         }

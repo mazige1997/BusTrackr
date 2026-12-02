@@ -25,5 +25,6 @@ jni = "0.21"
 opt-level = "z"
 lto = "thin"
 codegen-units = 1
-panic = "abort"
+# 必须保持 unwind：dispatch 用 catch_unwind 把内核 panic 转成 JSON 错误，
+# 若改成 abort 任何 bug 都会直接杀死整个 App（表现为点击后闪退回桌面）
 strip = true

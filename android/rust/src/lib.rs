@@ -139,7 +139,24 @@ fn route(path: &str, q: &Query) -> Value {
 
 pub fn dispatch(path: &str, query: &str) -> String {
     let q = Query::parse(query);
-    serde_json::to_string(&route(path, &q)).unwrap_or_else(|_| "{\"error\":\"serialize\"}".into())
+    // 任何内核 panic 都不能杀死 App：转成 JSON 错误交给上层显示与记录
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| route(path, &q)));
+    match caught {
+        Ok(v) => serde_json::to_string(&v).unwrap_or_else(|_| "{\"error\":\"serialize\"}".into()),
+        Err(payload) => {
+            let msg = payload
+                .downcast_ref::<&str>()
+                .map(|s| (*s).to_string())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "未知 panic".to_string());
+            serde_json::json!({
+                "error": "native panic",
+                "panic": msg,
+                "path": path,
+            })
+            .to_string()
+        }
+    }
 }
 
 #[no_mangle]

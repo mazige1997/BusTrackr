@@ -27,6 +27,7 @@ data class UiState(
     val hubs: List<Hub> = emptyList(),
     val nearby: List<NearbyStop> = emptyList(),
     val stopName: String = "",
+    val stopNamesake: String = "",
     val platforms: List<Platform> = emptyList(),
     val busy: Boolean = false,
     val error: String = "",
@@ -172,10 +173,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         selectLine(id)
     }
 
-    fun openStop(physicalId: String, name: String) = launchSafe {
+    fun openStop(physicalId: String, namesakeId: String, name: String) = launchSafe {
         try {
-            _ui.update { it.copy(busy = true, tab = 2, stopName = name, error = "") }
-            val platforms = repo.stopDetail(_ui.value.cityId, physicalId)
+            _ui.update { it.copy(busy = true, tab = 2, stopName = name, stopNamesake = namesakeId, error = "") }
+            val platforms = repo.stopDetail(_ui.value.cityId, physicalId, namesakeId)
+            AppLogger.log(getApplication(), "stop", "站=$name phy=$physicalId 平台=${platforms.size}")
             _ui.update { it.copy(platforms = platforms, busy = false) }
         } catch (e: Throwable) {
             fail(e)
@@ -207,16 +209,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             state.tab == 1 -> loadNearby()
             state.tab == 2 && state.stopName.isNotBlank() -> {
                 val id = state.platforms.firstOrNull()?.id
-                if (id != null) _ui.update { it.copy(platforms = repo.stopDetail(state.cityId, id)) }
+                if (id != null) _ui.update { it.copy(platforms = repo.stopDetail(state.cityId, id, state.stopNamesake)) }
             }
         }
     }
 
     private suspend fun loadNearby(lat: Double? = null, lng: Double? = null) {
         val state = _ui.value
-        val center = Repository.CENTERS[state.cityId] ?: (31.2304 to 121.4737)
-        val la = lat ?: state.lastLat ?: center.first
-        val ln = lng ?: state.lastLng ?: center.second
+        val center = Repository.CENTERS[state.cityId]
+        val la = lat ?: state.lastLat ?: center?.first
+        val ln = lng ?: state.lastLng ?: center?.second
+        if (la == null || ln == null) {
+            // 非内置城市且定位尚未就绪：不再硬编造上海中心发无效请求（会返回 distance=-1 的错误结果）
+            AppLogger.log(getApplication(), "nearby", "city=${state.cityId} 无可用坐标，等待定位回填")
+            _ui.update { it.copy(nearby = emptyList(), nearbyHint = "正在等待定位…") }
+            return
+        }
         try {
             val stops = repo.nearby(state.cityId, la, ln)
             AppLogger.log(
