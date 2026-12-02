@@ -199,15 +199,16 @@ fn lean_metros(v: &Value) -> Value {
 pub fn ping() -> Result<Vec<Value>, String> {
     // get_json 内部已拼默认参数，这里不能再传一遍（重复参数会被上游 WAF 拒绝）
     let data = get_json(&format!("{}/wwd/ncitylist", DOMAIN), &[], false)?;
+    // 全量返回（含 isHot=0 的城市，如黄冈），交给 status() 裁剪热门子集
     let cities = arr(&data, "cityList")
         .iter()
-        .filter(|c| is_true(c, "isHot"))
+        .filter(|c| is_true(c, "isSupport"))
         .map(|c| {
             json!({
                 "cityId": s(c, "cityId"), "cityName": s(c, "cityName"),
                 "pinyin": s(c, "pinyin"),
                 "supportSubway": is_true(c, "supportSubway"),
-                "hot": true,
+                "hot": is_true(c, "isHot"),
             })
         })
         .collect();

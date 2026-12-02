@@ -1,6 +1,6 @@
 //! 数据源调度：实时优先，连续失败自动降级到内置模拟引擎。
 
-use crate::json::s;
+use crate::json::{is_true, s};
 use crate::{live, mock};
 use serde_json::{json, Value};
 use std::sync::{Mutex, OnceLock};
@@ -160,10 +160,18 @@ pub fn status() -> Value {
     let mut st = lock();
     ensure_started(&mut st);
     maybe_reprobe(&mut st);
+    // status 每 15 秒轮询一次，只带热门城市；全量列表走 /api/cities
+    let hot: Vec<Value> = st
+        .cities
+        .iter()
+        .filter(|c| is_true(c, "hot"))
+        .cloned()
+        .collect();
     json!({
         "mode": st.mode.as_str(),
         "reason": st.reason,
-        "cities": st.cities,
+        "cities": hot,
+        "cityCount": st.cities.len(),
         "tick": mock::tick_count(),
         "forceMock": st.force_mock,
     })

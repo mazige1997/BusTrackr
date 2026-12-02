@@ -19,6 +19,15 @@ class Repository {
     suspend fun hubs(): List<Hub> =
         RustBridge.call("/api/hubs").optJSONArray("hubs").objects().map(::Hub)
 
+    /** 全量城市列表（live 约 493 城，含黄冈等非热门城市）。 */
+    suspend fun cities(): List<City> =
+        RustBridge.call("/api/cities").optJSONArray("cities").objects().map(::City)
+
+    /** 线路走向轨迹（含站点锚点），用于绘制站点路线图。 */
+    suspend fun lineRoute(cityId: String, lineId: String): List<RoutePoint> =
+        RustBridge.call("/api/line/${enc(lineId)}/route", "cityId=$cityId")
+            .optJSONArray("points").objects().map(::RoutePoint)
+
     suspend fun search(cityId: String, keyword: String): SearchResult =
         SearchResult(RustBridge.call("/api/search", "cityId=$cityId&q=${enc(keyword)}"))
 

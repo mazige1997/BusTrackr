@@ -34,6 +34,8 @@ data class UiState(
     val nearbyHint: String = "",
     val lastLat: Double? = null,
     val lastLng: Double? = null,
+    val fullCities: List<City> = emptyList(),
+    val routePoints: List<RoutePoint> = emptyList(),
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -54,10 +56,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var searchJob: Job? = null
 
     init {
+        AppLogger.log(app, "app", "启动 Rust=${RustBridge.version}")
         refresh()
     }
 
     private fun fail(e: Throwable) {
+        AppLogger.log(getApplication(), "error", "请求失败: ${e.message}")
         _ui.update { it.copy(busy = false, searching = false, error = e.message ?: "请求失败") }
     }
 
@@ -113,6 +117,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setForceMock(value: Boolean) = launchSafe {
         try {
+            AppLogger.log(getApplication(), "source", "forceMock=$value")
             val status = repo.status(value)
             _ui.update { it.copy(status = status, error = "") }
             refreshData()
@@ -123,7 +128,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun selectLine(lineId: String) = launchSafe {
         try {
-            _ui.update { it.copy(busy = true, selectedLineId = lineId, error = "") }
+            _ui.update { it.copy(busy = true, selectedLineId = lineId, error = "", routePoints = emptyList()) }
             val detail = repo.lineDetail(_ui.value.cityId, lineId)
             _ui.update {
                 it.copy(
@@ -133,12 +138,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     busy = false,
                 )
             }
+            // 站点路线图为可选内容，失败静默（保持全景轨道可用）
+            launchSafe {
+                try {
+                    val pts = repo.lineRoute(_ui.value.cityId, lineId)
+                    AppLogger.log(getApplication(), "route", "line=$lineId points=${pts.size}")
+                    _ui.update { it.copy(routePoints = pts) }
+                } catch (_: Throwable) {
+                }
+            }
         } catch (e: Throwable) {
             fail(e)
         }
     }
 
-    fun closeLine() = _ui.update { it.copy(selectedLineId = null, detail = null) }
+    fun closeLine() = _ui.update { it.copy(selectedLineId = null, detail = null, routePoints = emptyList()) }
 
     fun selectStation(order: Int) = launchSafe {
         _ui.update { it.copy(targetOrder = order) }
@@ -172,6 +186,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun refresh() = launchSafe {
         try {
             val status = repo.status()
+            AppLogger.log(
+                getApplication(), "status",
+                "mode=${status.mode} reason=${status.reason} hotCities=${status.cities.size}",
+            )
             _ui.update { it.copy(status = status, error = "") }
             refreshData()
         } catch (e: Throwable) {
@@ -201,31 +219,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val ln = lng ?: state.lastLng ?: center.second
         try {
             val stops = repo.nearby(state.cityId, la, ln)
+            AppLogger.log(
+                getApplication(), "nearby",
+                "city=${state.cityId} lat=$la lng=$ln stops=${stops.size} top=${stops.firstOrNull()?.let { "${it.name}/${it.distance}m" } ?: "-"}",
+            )
             _ui.update { it.copy(nearby = stops) }
         } catch (e: Throwable) {
             fail(e)
         }
     }
 
-    /** 定位权限授予后取最近位置，并就近选择城市。 */
+    /** 定位权限授予后取当前坐标（缓存 2 分钟内直接用，否则等一次 GPS/网络刷新），就近选车来了城市。 */
     fun useDeviceLocation() = launchSafe {
         val loc = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            LocationHelper.lastKnown(getApplication())
+            LocationHelper.current(getApplication())
         }
         if (loc == null) {
+            AppLogger.log(getApplication(), "location", "未取得定位（权限或开关缺失），回退城市中心")
             _ui.update { it.copy(hasLocation = false, nearbyHint = "无法获取定位（可能未开启 GPS），已使用城市中心") }
             loadNearby()
             return@launchSafe
         }
         val (lat, lng) = loc
-        val nearest = Repository.CENTERS.entries.minByOrNull { (_, c) ->
-            val dLat = lat - c.first
-            val dLng = lng - c.second
-            dLat * dLat + dLng * dLng
-        }?.key
-        if (nearest != null && nearest != _ui.value.cityId) {
-            prefs.edit().putString("cityId", nearest).apply()
-            _ui.update { it.copy(cityId = nearest, query = "", search = null, platforms = emptyList()) }
+        val nearest = CityCenters.nearestCity(getApplication(), lat, lng)
+        AppLogger.log(getApplication(), "location", "gps lat=$lat lng=$lng nearest=${nearest?.first ?: "-"}")
+        if (nearest != null && nearest.first != _ui.value.cityId) {
+            prefs.edit().putString("cityId", nearest.first).apply()
+            _ui.update {
+                it.copy(cityId = nearest.first, query = "", search = null, platforms = emptyList(), nearby = emptyList())
+            }
         }
         _ui.update { it.copy(hasLocation = true, nearbyHint = "", lastLat = lat, lastLng = lng) }
         loadNearby(lat, lng)
@@ -233,8 +255,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 拒绝定位时回退城市中心。 */
     fun useCityCenter() = launchSafe {
+        AppLogger.log(getApplication(), "location", "用户未授权定位，回退城市中心")
         _ui.update { it.copy(hasLocation = false, nearbyHint = "未授权定位，已使用城市中心", lastLat = null, lastLng = null) }
         loadNearby()
+    }
+
+    /** 城市选择器需要时拉一次全量城市列表（live 约 493 城）。 */
+    fun ensureCitiesLoaded() = launchSafe {
+        if (_ui.value.fullCities.isNotEmpty()) return@launchSafe
+        try {
+            val all = repo.cities()
+            AppLogger.log(getApplication(), "cities", "全量城市 ${all.size} 个")
+            _ui.update { it.copy(fullCities = all) }
+        } catch (e: Throwable) {
+            fail(e)
+        }
     }
 
     private suspend fun loadHubs() {

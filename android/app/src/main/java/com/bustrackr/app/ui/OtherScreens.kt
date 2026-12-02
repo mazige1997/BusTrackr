@@ -24,12 +24,16 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.bustrackr.app.core.AppLogger
 import com.bustrackr.app.core.AppViewModel
 import com.bustrackr.app.core.LocationHelper
 import com.bustrackr.app.core.Platform
@@ -188,6 +192,8 @@ private fun LineRow(line: StopLine) {
 @Composable
 fun AboutScreen(vm: AppViewModel) {
     val ui by vm.ui.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    var logCopied by remember { mutableStateOf(false) }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         item {
             Spacer(Modifier.height(12.dp))
@@ -215,6 +221,47 @@ fun AboutScreen(vm: AppViewModel) {
                     Text("外观", style = MaterialTheme.typography.titleMedium)
                     Text("当前：${when (ui.theme) { "light" -> "浅色"; "dark" -> "深色"; else -> "跟随系统" }}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     TextButton(onClick = vm::toggleTheme) { Text("切换主题") }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+        item {
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("日志", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "定位与接口调试日志，默认开启，保存在应用专属目录（卸载自动清除）：",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        AppLogger.dir(context)?.absolutePath ?: "不可用",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.outline,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("记录日志", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                        Switch(
+                            checked = AppLogger.isEnabled(context),
+                            onCheckedChange = {
+                                AppLogger.setEnabled(context, it)
+                                logCopied = false
+                            },
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { logCopied = AppLogger.copyTodayToClipboard(context) }) {
+                            Text("复制今日日志")
+                        }
+                        if (logCopied) {
+                            Text(
+                                "已复制到剪贴板",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
                 }
             }
             Spacer(Modifier.height(12.dp))

@@ -74,6 +74,11 @@ fun LineScreen(vm: AppViewModel, now: Long) {
                 onClick = { vm.setRouteMode(1) },
                 text = { Text("站点时间轴") },
             )
+            Tab(
+                selected = vm.ui.value.routeMode == 2,
+                onClick = { vm.setRouteMode(2) },
+                text = { Text("站点路线图") },
+            )
         }
 
         SectionTitle("候车站 · 点击切换") {
@@ -93,7 +98,11 @@ fun LineScreen(vm: AppViewModel, now: Long) {
         }
 
         Box(Modifier.fillMaxWidth().weight(0.34f).padding(vertical = 8.dp)) {
-            if (vm.ui.value.routeMode == 0) TrackView(detail, target) else TimelineView(detail, target)
+            when (vm.ui.value.routeMode) {
+                0 -> TrackView(detail, target)
+                1 -> TimelineView(detail, target)
+                else -> RouteMapView(detail, vm.ui.value.routePoints, target)
+            }
         }
 
         SectionTitle("车队雷达 · ${detail.buses.size} 辆") {
@@ -181,6 +190,83 @@ private fun TimelineView(detail: LineDetail, target: Int) {
                     }
                 }
             }
+        }
+    }
+}
+
+/** 站点路线图：把车来了线路走向折线 + 站点 + 车辆投影到本地画布，无瓦片、无地图库。 */
+@Composable
+private fun RouteMapView(detail: LineDetail, points: List<com.bustrackr.app.core.RoutePoint>, target: Int) {
+    if (points.isEmpty()) {
+        EmptyHint("正在加载线路走向…")
+        return
+    }
+    val primary = MaterialTheme.colorScheme.primary
+    val outline = MaterialTheme.colorScheme.outline
+    val secondary = MaterialTheme.colorScheme.secondary
+    val onSurface = MaterialTheme.colorScheme.onSurface
+
+    val lats = buildList {
+        points.forEach { add(it.lat) }
+        detail.stations.forEach { add(it.lat) }
+    }
+    val lngs = buildList {
+        points.forEach { add(it.lng) }
+        detail.stations.forEach { add(it.lng) }
+    }
+    val minLat = (lats.min() - 0.002).toFloat()
+    val maxLat = (lats.max() + 0.002).toFloat()
+    val minLng = (lngs.min() - 0.002).toFloat()
+    val maxLng = (lngs.max() + 0.002).toFloat()
+
+    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+        androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().weight(1f)) {
+            val w = size.width
+            val h = size.height
+            val spanLat = (maxLat - minLat).coerceAtLeast(1e-5f)
+            val spanLng = (maxLng - minLng).coerceAtLeast(1e-5f)
+            // 等比投影，取较短边的缩放因子
+            val scale = minOf(w / spanLng, h / spanLat)
+            val offX = (w - spanLng * scale) / 2f
+            val offY = (h - spanLat * scale) / 2f
+            fun px(lat: Float, lng: Float): Offset =
+                Offset(offX + (lng - minLng) * scale, offY + (maxLat - lat) * scale)
+
+            // 走向折线
+            val path = androidx.compose.ui.graphics.Path()
+            points.forEachIndexed { i, p ->
+                val o = px(p.lat.toFloat(), p.lng.toFloat())
+                if (i == 0) path.moveTo(o.x, o.y) else path.lineTo(o.x, o.y)
+            }
+            drawPath(path, color = outline, style = androidx.compose.ui.graphics.Stroke(width = 5f))
+
+            // 站点
+            detail.stations.forEach { st ->
+                val o = px(st.lat.toFloat(), st.lng.toFloat())
+                drawCircle(
+                    color = if (st.order == target) primary else onSurface,
+                    radius = if (st.order == target) 11f else 6f,
+                    center = o,
+                )
+            }
+
+            // 车辆
+            detail.buses.forEach { bus ->
+                val o = px(bus.lat.toFloat(), bus.lng.toFloat())
+                drawCircle(color = secondary, radius = 8f, center = o)
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(vertical = 4.dp),
+            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(10.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(5.dp)).background(primary))
+            Text(" 候选站  ", style = MaterialTheme.typography.labelSmall)
+            Box(Modifier.size(10.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(5.dp)).background(onSurface))
+            Text(" 其他站  ", style = MaterialTheme.typography.labelSmall)
+            Box(Modifier.size(10.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(5.dp)).background(secondary))
+            Text(" 车辆", style = MaterialTheme.typography.labelSmall)
         }
     }
 }

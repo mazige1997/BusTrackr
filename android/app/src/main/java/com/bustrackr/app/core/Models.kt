@@ -21,6 +21,7 @@ data class Status(
     val mode: String,
     val reason: String,
     val cities: List<City>,
+    val cityCount: Int,
     val tick: Long,
     val forceMock: Boolean,
 ) {
@@ -28,6 +29,7 @@ data class Status(
         o.str("mode", "unknown"),
         o.str("reason"),
         o.arr("cities").map(::City),
+        o.integer("cityCount"),
         o.long("tick"),
         o.optBoolean("forceMock"),
     )
@@ -186,6 +188,14 @@ data class Hub(val physicalId: String, val name: String, val cityId: String) {
 
 data class Poi(val name: String, val address: String, val district: String) {
     constructor(o: JSONObject) : this(o.str("name"), o.str("address"), o.str("district"))
+}
+
+/** 线路走向图的一个轨迹点；stopOrder 非空表示该点同时是站点。 */
+data class RoutePoint(val lat: Double, val lng: Double, val stopOrder: Int?) {
+    constructor(o: JSONObject) : this(
+        o.double("lat"), o.double("lng"),
+        o.optInt("stopOrder", -1).takeIf { it >= 0 },
+    )
 }
 
 data class SearchResult(
