@@ -1,6 +1,7 @@
 package com.bustrackr.app.core
 
 import org.json.JSONArray
+import org.json.JSONObject
 import java.net.URLEncoder
 
 /** org.json 没有 orEmpty：把可空 JSONArray 安全转成 JSONObject 列表。 */
