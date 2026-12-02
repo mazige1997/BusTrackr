@@ -23,11 +23,12 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      # ubuntu-latest 镜像已预装 Android SDK，直接补齐版本组件
+      # ubuntu-latest 镜像已预装 Android SDK（含 cmdline-tools），补齐所需版本组件
       - name: Install Android platform, build-tools and NDK
         run: |
-          sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" > /dev/null
-          sdkmanager --list_installed 2>/dev/null | grep -E "android-35|35.0.0|27.2.12479018" || true
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$SDKM" --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" > /dev/null
+          "$SDKM" --list_installed 2>/dev/null | grep -E "android-35|35.0.0|27.2.12479018" || true
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
