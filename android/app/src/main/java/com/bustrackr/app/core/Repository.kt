@@ -33,11 +33,16 @@ class Repository {
         return LineDetail(RustBridge.call("/api/line/${enc(lineId)}", q))
     }
 
-    suspend fun realtime(cityId: String, lineId: String, targetOrder: Int): List<Bus> {
+    /** 实时车辆：realData 表示上游为真实定位，否则为预测；note 为上游行为说明。 */
+    suspend fun realtime(cityId: String, lineId: String, targetOrder: Int): RealtimeInfo {
         val q = "cityId=$cityId&targetOrder=$targetOrder"
-        val json = RustBridge.call("/api/line/${enc(lineId)}/realtime", q)
-        val array: JSONArray = json.optJSONArray("buses") ?: JSONArray()
-        return (0 until array.length()).mapNotNull { array.optJSONObject(it) }.map(::Bus)
+        return RealtimeInfo(RustBridge.call("/api/line/${enc(lineId)}/realtime", q))
+    }
+
+    /** 线路时刻表（按时刻表发车 / 间隔发车）。 */
+    suspend fun timetable(cityId: String, lineId: String, lineNo: String, direction: Int): Timetable {
+        val q = "cityId=$cityId&lineId=${enc(lineId)}&lineNo=${enc(lineNo)}&direction=$direction"
+        return Timetable(RustBridge.call("/api/timetable", q))
     }
 
     suspend fun nearby(cityId: String, lat: Double, lng: Double): List<NearbyStop> {

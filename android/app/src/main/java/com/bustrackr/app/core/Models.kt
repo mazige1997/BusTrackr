@@ -37,8 +37,11 @@ data class Status(
     val isLive: Boolean get() = mode == "live"
 }
 
-data class Direction(val direction: Int, val lineId: String, val startSn: String, val endSn: String) {
-    constructor(o: JSONObject) : this(o.integer("direction"), o.str("lineId"), o.str("startSn"), o.str("endSn"))
+data class Direction(val direction: Int, val lineId: String, val startSn: String, val endSn: String, val firstTime: String, val lastTime: String) {
+    constructor(o: JSONObject) : this(
+        o.integer("direction"), o.str("lineId"), o.str("startSn"), o.str("endSn"),
+        o.str("firstTime", "--"), o.str("lastTime", "--"),
+    )
 }
 
 data class LineGroup(
@@ -47,10 +50,12 @@ data class LineGroup(
     val lineId: String,
     val startSn: String,
     val endSn: String,
+    val isSubway: Boolean,
     val directions: List<Direction>,
 ) {
     constructor(o: JSONObject) : this(
         o.str("name"), o.str("lineNo"), o.str("lineId"), o.str("startSn"), o.str("endSn"),
+        o.optBoolean("isSubway"),
         o.arr("directions").map(::Direction),
     )
 }
@@ -101,6 +106,8 @@ data class Station(
 data class LineInfo(
     val id: String,
     val name: String,
+    val lineNo: String,
+    val direction: Int,
     val startSn: String,
     val endSn: String,
     val firstTime: String,
@@ -109,7 +116,8 @@ data class LineInfo(
     val stationsNum: Int,
 ) {
     constructor(o: JSONObject) : this(
-        o.str("lineId"), o.str("name"), o.str("startSn"), o.str("endSn"),
+        o.str("lineId"), o.str("name"), o.str("lineNo"), o.integer("direction"),
+        o.str("startSn"), o.str("endSn"),
         o.str("firstTime", "--"), o.str("lastTime", "--"), o.str("price", "--"), o.integer("stationsNum"),
     )
 }
@@ -118,17 +126,55 @@ data class LineDetail(
     val line: LineInfo,
     val stations: List<Station>,
     val buses: List<Bus>,
+    val reverse: Direction?,
     val reverseId: String?,
     val targetOrder: Int,
     val empty: Boolean,
+    val hint: String,
 ) {
     constructor(o: JSONObject) : this(
         LineInfo(o.optJSONObject("line") ?: JSONObject()),
         (o.arr("stations")).map(::Station),
         o.arr("buses").map(::Bus).sortedBy { it.distance },
+        o.optJSONObject("reverseDirection")?.let(::Direction),
         o.optJSONObject("reverseDirection")?.optString("lineId")?.ifBlank { null },
         o.integer("targetOrder").coerceAtLeast(1),
         o.optBoolean("empty"),
+        o.str("hint"),
+    )
+}
+
+data class RealtimeInfo(val buses: List<Bus>, val realData: Boolean, val note: String) {
+    constructor(o: JSONObject) : this(
+        o.arr("buses").map(::Bus).sortedBy { it.distance },
+        o.optBoolean("realData"),
+        o.optString("note"),
+    )
+}
+
+/** 时刻表：scheduled=按时刻表发车，interval=间隔发车；行内容已格式化。 */
+data class Timetable(val mode: String, val note: String, val rows: List<String>) {
+    constructor(o: JSONObject) : this(
+        o.str("mode", "unknown"),
+        o.optString("note"),
+        run {
+            val t = o.opt("timetable")
+            when (t) {
+                is JSONArray -> (0 until t.length()).mapNotNull { i ->
+                    val e = t.optJSONObject(i)
+                    when {
+                        e == null -> t.optString(i).takeIf { it.isNotBlank() }
+                        else -> listOf(
+                            e.optString("departureTime").ifBlank { e.optString("firstTime") },
+                            e.optString("arrivalTime"),
+                            e.optString("destSn").ifBlank { e.optString("endSn") },
+                        ).filter { it.isNotBlank() && it != "--" }.joinToString("　")
+                    }
+                }
+                is JSONObject -> t.keys().asSequence().sorted().map { k -> "$k：${t.optString(k)}" }.toList()
+                else -> emptyList()
+            }
+        }
     )
 }
 
@@ -145,12 +191,15 @@ data class StopLine(
     val endSn: String,
     val firstTime: String,
     val lastTime: String,
+    val direction: Int,
+    val price: String,
     val targetOrder: Int,
     val buses: List<StopBus>,
 ) {
     constructor(o: JSONObject) : this(
         o.str("lineId"), o.str("name"), o.str("startSn"), o.str("endSn"),
         o.str("firstTime", "--"), o.str("lastTime", "--"),
+        o.integer("direction"), o.str("price", "--"),
         o.integer("targetOrder"), o.arr("buses").map(::StopBus),
     )
 }
@@ -173,6 +222,7 @@ data class NearbyStop(
     val id: String,
     val name: String,
     val distance: Long,
+    val isSubway: Boolean,
     val physicalId: String?,
     val namesakeId: String?,
     val lines: List<StopLine>,
@@ -180,6 +230,7 @@ data class NearbyStop(
 ) {
     constructor(o: JSONObject) : this(
         o.str("sId"), o.str("sn"), o.long("distance"),
+        o.optBoolean("isSubway"),
         o.optString("physicalStId").ifBlank { null },
         o.optString("namesakeStId").ifBlank { null },
         o.arr("lines").map(::StopLine),

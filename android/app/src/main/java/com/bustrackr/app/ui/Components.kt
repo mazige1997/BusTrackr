@@ -148,7 +148,11 @@ fun BusRow(bus: Bus, now: Long, modifier: Modifier = Modifier) {
             Column(Modifier.weight(1f)) {
                 Text(bus.licence.ifBlank { bus.id.takeLast(6) }, style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "下一站 ${bus.nextStop.ifBlank { "—" }} · ${bus.speed.toInt()} km/h",
+                    buildString {
+                        append("下一站 ${bus.nextStop.ifBlank { "—" }} · ${bus.speed.toInt()} km/h")
+                        if (bus.stopsAway >= 1) append(" · 相距 ${bus.stopsAway} 站")
+                        if (bus.capacity in 1..100) append(" · 满载率 ${bus.capacity}%")
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

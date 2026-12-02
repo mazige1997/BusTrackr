@@ -37,6 +37,9 @@ data class UiState(
     val lastLng: Double? = null,
     val fullCities: List<City> = emptyList(),
     val routePoints: List<RoutePoint> = emptyList(),
+    val realtime: RealtimeInfo? = null,
+    val timetable: Timetable? = null,
+    val timetableLoading: Boolean = false,
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -129,7 +132,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun selectLine(lineId: String) = launchSafe {
         try {
-            _ui.update { it.copy(busy = true, selectedLineId = lineId, error = "", routePoints = emptyList()) }
+            _ui.update {
+                it.copy(
+                    busy = true, selectedLineId = lineId, error = "", routePoints = emptyList(),
+                    realtime = null, timetable = null, timetableLoading = false,
+                )
+            }
             val detail = repo.lineDetail(_ui.value.cityId, lineId)
             _ui.update {
                 it.copy(
@@ -153,18 +161,40 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun closeLine() = _ui.update { it.copy(selectedLineId = null, detail = null, routePoints = emptyList()) }
+    fun closeLine() = _ui.update {
+        it.copy(selectedLineId = null, detail = null, routePoints = emptyList(), realtime = null, timetable = null, timetableLoading = false)
+    }
 
     fun selectStation(order: Int) = launchSafe {
         _ui.update { it.copy(targetOrder = order) }
         val id = _ui.value.selectedLineId ?: return@launchSafe
         try {
-            val buses = repo.realtime(_ui.value.cityId, id, order)
+            val rt = repo.realtime(_ui.value.cityId, id, order)
             _ui.update { state ->
-                state.copy(detail = state.detail?.copy(buses = buses, targetOrder = order))
+                state.copy(
+                    detail = state.detail?.copy(buses = rt.buses, targetOrder = order),
+                    realtime = rt,
+                )
             }
         } catch (e: Throwable) {
             fail(e)
+        }
+    }
+
+    /** 切到"时刻表"标签时按需拉取一次。 */
+    fun loadTimetable() = launchSafe {
+        val id = _ui.value.selectedLineId ?: return@launchSafe
+        val state = _ui.value
+        if (state.timetable != null || state.timetableLoading) return@launchSafe
+        _ui.update { it.copy(timetableLoading = true) }
+        try {
+            val line = state.detail?.line
+            val tt = repo.timetable(state.cityId, id, line?.lineNo ?: "", line?.direction ?: 0)
+            AppLogger.log(getApplication(), "timetable", "line=$id mode=${tt.mode} rows=${tt.rows.size}")
+            _ui.update { it.copy(timetable = tt, timetableLoading = false) }
+        } catch (e: Throwable) {
+            AppLogger.log(getApplication(), "timetable", "line=$id 失败: ${e.message}")
+            _ui.update { it.copy(timetableLoading = false) }
         }
     }
 

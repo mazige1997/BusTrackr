@@ -222,7 +222,9 @@ private fun LineCard(line: LineGroup, onClick: (String) -> Unit) {
                     maxLines = 1,
                 )
             }
-            if (line.directions.size > 1) {
+            if (line.isSubway) {
+                Text("地铁", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+            } else if (line.directions.size > 1) {
                 Text("双向", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
             }
         }

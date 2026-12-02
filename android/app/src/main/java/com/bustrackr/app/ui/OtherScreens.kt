@@ -115,6 +115,9 @@ fun NearbyScreen(vm: AppViewModel) {
                 Column(Modifier.padding(14.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(stop.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                        if (stop.isSubway) {
+                            Text("地铁 ", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                        }
                         Text("${stop.distance} m", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     MetroChips(stop.metros)
@@ -214,7 +217,12 @@ private fun StopLineCard(line: StopLine, onOpenLine: (String) -> Unit) {
                 maxLines = 1,
             )
             Text(
-                "首班 ${line.firstTime.ifBlank { "--" }} · 末班 ${line.lastTime.ifBlank { "--" }}",
+                buildString {
+                    append("首班 ${line.firstTime.ifBlank { "--" }} · 末班 ${line.lastTime.ifBlank { "--" }}")
+                    if (line.price.isNotBlank() && line.price != "--") append(" · 票价 ${line.price}")
+                    if (line.targetOrder > 0) append(" · 本站第 ${line.targetOrder} 站")
+                    append(" · ${if (line.direction == 1) "返程方向" else "去程方向"}")
+                },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -248,7 +256,7 @@ private fun BusInfoRow(bus: StopBus) {
         Text(
             buildString {
                 append(eta)
-                if (bus.distanceToDest > 0) append(" · 距本站 ${bus.distanceToDest} m")
+                if (bus.distance > 0) append(" · 距本站 ${bus.distance} m")
                 if (bus.capacity in 1..100) append(" · 满载率 ${bus.capacity}%")
             },
             style = MaterialTheme.typography.labelSmall,
@@ -275,6 +283,11 @@ fun AboutScreen(vm: AppViewModel) {
                 Column(Modifier.padding(16.dp)) {
                     Text("数据源：${ui.status?.mode ?: "连接中"}", style = MaterialTheme.typography.titleMedium)
                     Text(ui.status?.reason ?: "正在探测车来了接口…", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        "接口已收录 ${ui.status?.cityCount ?: 0} 个城市（搜索页“全部城市”可查看）",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     Spacer(Modifier.height(12.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("仅用模拟数据", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))

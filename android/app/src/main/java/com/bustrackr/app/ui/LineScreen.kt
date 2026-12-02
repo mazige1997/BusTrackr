@@ -29,6 +29,8 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,6 +38,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bustrackr.app.core.AppViewModel
 import com.bustrackr.app.core.LineDetail
 import com.bustrackr.app.core.Station
@@ -44,6 +47,7 @@ import com.bustrackr.app.core.Station
 fun LineScreen(vm: AppViewModel, now: Long) {
     val detail = vm.ui.value.detail ?: return
     val target = vm.ui.value.targetOrder
+    val line = detail.line
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -51,17 +55,29 @@ fun LineScreen(vm: AppViewModel, now: Long) {
                 Icon(Icons.Filled.ArrowBack, contentDescription = "返回")
             }
             Column(Modifier.weight(1f)) {
-                Text(detail.line.name, style = MaterialTheme.typography.titleLarge)
+                Text(line.name, style = MaterialTheme.typography.titleLarge)
                 Text(
-                    "${detail.line.startSn} → ${detail.line.endSn}",
+                    "${line.startSn} → ${line.endSn}" + if (line.lineNo.isNotBlank() && line.lineNo != line.name) " · ${line.lineNo}" else "",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    "首班 ${detail.line.firstTime.ifBlank { "--" }} · 末班 ${detail.line.lastTime.ifBlank { "--" }}",
+                    buildString {
+                        append("首班 ${line.firstTime} · 末班 ${line.lastTime}")
+                        if (line.price.isNotBlank() && line.price != "--") append(" · 票价 ${line.price}")
+                        if (line.stationsNum > 0) append(" · 共 ${line.stationsNum} 站")
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                detail.reverse?.let { rev ->
+                    Text(
+                        "对向：${rev.startSn} → ${rev.endSn} · 首班 ${rev.firstTime} · 末班 ${rev.lastTime}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.outline,
+                        maxLines = 1,
+                    )
+                }
             }
             if (vm.ui.value.reverseId != null) {
                 TextButton(onClick = vm::reverseLine) { Text("换向") }
@@ -84,6 +100,11 @@ fun LineScreen(vm: AppViewModel, now: Long) {
                 onClick = { vm.setRouteMode(2) },
                 text = { Text("站点路线图") },
             )
+            Tab(
+                selected = vm.ui.value.routeMode == 3,
+                onClick = { vm.setRouteMode(3) },
+                text = { Text("时刻表") },
+            )
         }
 
         SectionTitle("候车站 · 点击切换") {
@@ -103,21 +124,102 @@ fun LineScreen(vm: AppViewModel, now: Long) {
             }
         }
 
-        Box(Modifier.fillMaxWidth().weight(0.34f).padding(vertical = 8.dp)) {
-            when (vm.ui.value.routeMode) {
-                0 -> TrackView(detail, target)
-                1 -> TimelineView(detail, target)
-                else -> RouteMapView(detail, vm.ui.value.routePoints, target)
+        if (vm.ui.value.routeMode == 3) {
+            TimetableView(vm, Modifier.fillMaxWidth().weight(1f))
+        } else {
+            Box(Modifier.fillMaxWidth().weight(0.34f).padding(vertical = 8.dp)) {
+                when (vm.ui.value.routeMode) {
+                    0 -> TrackView(detail, target)
+                    1 -> TimelineView(detail, target)
+                    else -> RouteMapView(detail, vm.ui.value.routePoints, target)
+                }
+            }
+
+            SectionTitle("车队雷达 · ${detail.buses.size} 辆") {
+                TextButton(onClick = vm::refresh) { Text("刷新") }
+            }
+            vm.ui.value.realtime?.let { rt ->
+                Text(
+                    "数据源：${if (rt.realData) "上游实时定位" else "预测"}${if (rt.note.isNotBlank()) " · ${rt.note}" else ""}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+            }
+            LazyColumn(Modifier.fillMaxSize().weight(0.66f)) {
+                // busId 在实时数据下可能为空/重复，用下标做 key 防 Compose 崩溃
+                itemsIndexed(detail.buses) { index, bus ->
+                    BusRow(bus, now, Modifier.fillMaxWidth())
+                }
             }
         }
+    }
+}
 
-        SectionTitle("车队雷达 · ${detail.buses.size} 辆") {
-            TextButton(onClick = vm::refresh) { Text("刷新") }
+/** 时刻表视图：按时刻表发车逐行列出，间隔发车显示时段。 */
+@Composable
+private fun TimetableView(vm: AppViewModel, modifier: Modifier = Modifier) {
+    val ui by vm.ui.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { vm.loadTimetable() }
+
+    if (ui.timetableLoading && ui.timetable == null) {
+        LoadingRow("正在加载时刻表…")
+        return
+    }
+    val tt = ui.timetable
+    if (tt == null || tt.rows.isEmpty()) {
+        if (!tt?.note.isNullOrBlank()) {
+            Column(modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+                Text(
+                    when (tt.mode) {
+                        "scheduled" -> "按时刻表发车"
+                        "interval" -> "间隔发车"
+                        else -> "时刻表"
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Text(
+                    tt.note,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+        } else {
+            EmptyHint("上游暂无该线路的时刻表数据")
         }
-        LazyColumn(Modifier.fillMaxSize().weight(0.66f)) {
-            // busId 在实时数据下可能为空/重复，用下标做 key 防 Compose 崩溃
-            itemsIndexed(detail.buses) { index, bus ->
-                BusRow(bus, now, Modifier.fillMaxWidth())
+        return
+    }
+    Column(modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+        Text(
+            when (tt.mode) {
+                "scheduled" -> "按时刻表发车"
+                "interval" -> "间隔发车"
+                else -> "时刻表"
+            },
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.padding(vertical = 6.dp),
+        )
+        if (tt.note.isNotBlank()) {
+            Text(
+                tt.note,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 4.dp),
+            )
+        }
+        LazyColumn(Modifier.fillMaxSize()) {
+            itemsIndexed(tt.rows) { _, row ->
+                Card(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                ) {
+                    Text(
+                        row,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
             }
         }
     }
