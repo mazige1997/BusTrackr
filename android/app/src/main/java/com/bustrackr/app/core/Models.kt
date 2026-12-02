@@ -157,25 +157,28 @@ data class Timetable(val mode: String, val note: String, val rows: List<String>)
     constructor(o: JSONObject) : this(
         o.str("mode", "unknown"),
         o.optString("note"),
-        run {
-            val t = o.opt("timetable")
-            when (t) {
-                is JSONArray -> (0 until t.length()).mapNotNull { i ->
-                    val e = t.optJSONObject(i)
-                    when {
-                        e == null -> t.optString(i).takeIf { it.isNotBlank() }
-                        else -> listOf(
-                            e.optString("departureTime").ifBlank { e.optString("firstTime") },
-                            e.optString("arrivalTime"),
-                            e.optString("destSn").ifBlank { e.optString("endSn") },
-                        ).filter { it.isNotBlank() && it != "--" }.joinToString("　")
-                    }
-                }
-                is JSONObject -> t.keys().asSequence().sorted().map { k -> "$k：${t.optString(k)}" }.toList()
-                else -> emptyList()
+        timetableRows(o),
+    )
+}
+
+/** Kotlin 不允许在委托构造参数里内联 lambda，抽成顶层函数。 */
+private fun timetableRows(o: JSONObject): List<String> {
+    val t = o.opt("timetable")
+    return when (t) {
+        is JSONArray -> (0 until t.length()).mapNotNull { i ->
+            val e = t.optJSONObject(i)
+            when {
+                e == null -> t.optString(i).takeIf { it.isNotBlank() }
+                else -> listOf(
+                    e.optString("departureTime").ifBlank { e.optString("firstTime") },
+                    e.optString("arrivalTime"),
+                    e.optString("destSn").ifBlank { e.optString("endSn") },
+                ).filter { it.isNotBlank() && it != "--" }.joinToString("　")
             }
         }
-    )
+        is JSONObject -> t.keys().asSequence().sorted().map { k -> "$k：${t.optString(k)}" }.toList()
+        else -> emptyList()
+    }
 }
 
 data class StopBus(val id: String, val travelTime: Long, val distance: Long, val capacity: Int) {
