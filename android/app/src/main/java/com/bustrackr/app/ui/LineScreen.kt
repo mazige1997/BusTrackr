@@ -238,7 +238,7 @@ private fun RouteMapView(detail: LineDetail, points: List<com.bustrackr.app.core
                 val o = px(p.lat.toFloat(), p.lng.toFloat())
                 if (i == 0) path.moveTo(o.x, o.y) else path.lineTo(o.x, o.y)
             }
-            drawPath(path, color = outline, style = androidx.compose.ui.graphics.Stroke(width = 5f))
+            drawPath(path, color = outline, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 5f))
 
             // 站点
             detail.stations.forEach { st ->
@@ -250,10 +250,19 @@ private fun RouteMapView(detail: LineDetail, points: List<com.bustrackr.app.core
                 )
             }
 
-            // 车辆
-            detail.buses.forEach { bus ->
-                val o = px(bus.lat.toFloat(), bus.lng.toFloat())
-                drawCircle(color = secondary, radius = 8f, center = o)
+            // 车辆：接口不返回坐标，由 progress 在相邻站点间线性插值
+            val stations = detail.stations
+            if (stations.size >= 2) {
+                detail.buses.forEach { bus ->
+                    val p = bus.progress.toFloat().coerceIn(0f, (stations.size - 1).toFloat())
+                    val i = p.toInt().coerceAtMost(stations.size - 2)
+                    val t = p - i
+                    val a = stations[i]
+                    val b = stations[i + 1]
+                    val la = a.lat + (b.lat - a.lat) * t
+                    val ln = a.lng + (b.lng - a.lng) * t
+                    drawCircle(color = secondary, radius = 8f, center = px(la.toFloat(), ln.toFloat()))
+                }
             }
         }
         Row(
