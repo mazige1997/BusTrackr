@@ -273,6 +273,9 @@ data class PlanSegment(
     val lastTime: String,
     val color: String,
     val steps: List<String>,
+    val alts: List<String> = emptyList(),
+    val arrivalTip: String = "",
+    val fare: String = "",
 ) {
     constructor(o: JSONObject) : this(
         o.str("type") == "walk",
@@ -281,7 +284,25 @@ data class PlanSegment(
         o.str("from"), o.str("to"), o.integer("viaStops"),
         o.str("first"), o.str("last"), o.str("color"),
         o.arr("steps").map { it.str("text") }.filter { it.isNotBlank() },
+        o.strList("alts"),
+        o.str("arrivalTip"),
+        o.str("fare"),
     )
+}
+
+private fun JSONObject.strList(key: String): List<String> {
+    val a = optJSONArray(key) ?: return emptyList()
+    return (0 until a.length()).mapNotNull { a.optString(it).takeIf { s -> s.isNotBlank() } }
+}
+
+/** 掌上公交源的首段实时刷新参数（CMD112）。 */
+data class PlanRealQuery(val line: String, val dir: String, val order: String, val station: String) {
+    constructor(o: JSONObject) : this(o.str("line"), o.str("dir"), o.str("order"), o.str("station"))
+}
+
+/** 方案首段的实时预告条目（如 "29路 8站 · 12分钟"）。 */
+data class PlanRealItem(val name: String, val text: String) {
+    constructor(o: JSONObject) : this(o.str("name"), o.str("text"))
 }
 
 /** 一个完整换乘方案；transfers 为乘车段数，实际换乘次数 = transfers - 1。 */
@@ -292,15 +313,20 @@ data class TransitPlan(
     val tag: String,
     val transfers: Int,
     val segments: List<PlanSegment>,
+    val durationText: String = "",
+    val stationNum: String = "",
+    val realQuery: PlanRealQuery? = null,
 ) {
     constructor(o: JSONObject) : this(
         o.long("duration"), o.long("walk"), o.long("distance"),
         o.str("tag"), o.integer("transfers"), o.arr("segments").map(::PlanSegment),
+        o.str("durationText"), o.str("stationNum"),
+        o.optJSONObject("realQuery")?.takeIf { it.length() > 0 }?.let(::PlanRealQuery),
     )
 }
 
-data class PlanResult(val plans: List<TransitPlan>, val excluded: Int, val note: String) {
-    constructor(o: JSONObject) : this(o.arr("plans").map(::TransitPlan), o.integer("excluded"), o.str("note"))
+data class PlanResult(val plans: List<TransitPlan>, val excluded: Int, val note: String, val source: String = "") {
+    constructor(o: JSONObject) : this(o.arr("plans").map(::TransitPlan), o.integer("excluded"), o.str("note"), o.str("source"))
 }
 
 /** 线路走向图的一个轨迹点；stopOrder 非空表示该点同时是站点。 */

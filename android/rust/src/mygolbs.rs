@@ -6,7 +6,7 @@
 //! 103 线路站表（stationOrder 1 基）；104 实时车辆+到站预测（带 STATIONORDER 才有预测）；
 //! 102 站点搜索（结果在 busstations 键）；106 附近站点（LNG/LAT 为 GCJ-02）。
 
-use crate::json::{arr, num, s};
+use crate::json::{arr, num, obj, s};
 use crate::pinyin;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -651,6 +651,256 @@ pub fn timetable() -> Value {
     })
 }
 
+// ==================== 公交换乘规划（CMD=118/112，对应 H5"动态换乘"） ====================
+
+/// "1小时12分钟" / "15分钟" → 分钟数
+pub(crate) fn parse_cn_duration(text: &str) -> i64 {
+    let mut mins = 0i64;
+    if let Some(h) = text.split("小时").next() {
+        if let Ok(v) = h.trim().parse::<i64>() {
+            mins += v * 60;
+        }
+    }
+    if let Some(idx) = text.find("分钟") {
+        let seg: String = text[..idx]
+            .chars()
+            .rev()
+            .take_while(|c| c.is_ascii_digit())
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        if let Ok(v) = seg.parse::<i64>() {
+            mins += v;
+        }
+    }
+    mins
+}
+
+/// "1.8公里" / "300米" → 米
+pub(crate) fn parse_cn_distance(text: &str) -> i64 {
+    if let Some(idx) = text.find("公里") {
+        let seg: String = text[..idx]
+            .chars()
+            .rev()
+            .take_while(|c| c.is_ascii_digit() || *c == '.')
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        if let Ok(v) = seg.parse::<f64>() {
+            return (v * 1000.0).round() as i64;
+        }
+    }
+    if let Some(idx) = text.find("米") {
+        let seg: String = text[..idx]
+            .chars()
+            .rev()
+            .take_while(|c| c.is_ascii_digit())
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        if let Ok(v) = seg.parse::<i64>() {
+            return v;
+        }
+    }
+    0
+}
+
+fn hhmm_of(bean: &Value, down: bool) -> (String, String) {
+    let key = if down { "sedtimes" } else { "seutimes" };
+    let first = arr(bean, key).first().cloned().unwrap_or_else(|| json!({}));
+    (s(&first, "first"), s(&first, "last"))
+}
+
+/// routeUpDownSimpleN 的单个元素 → 乘车段
+fn bus_seg(ruds: &Value) -> Value {
+    let bean = obj(ruds, "routeBean").cloned().unwrap_or_else(|| json!({}));
+    let down = s(ruds, "uod") == "2";
+    let (first, last) = hhmm_of(&bean, down);
+    let via = num(ruds, "downStationIndex") as i64 - num(ruds, "upStationIndex") as i64;
+    json!({
+        "type": "bus",
+        "name": s(ruds, "routeName"),
+        "lineId": "",
+        "uod": s(ruds, "uod"),
+        "metro": false,
+        "from": s(ruds, "upStationName"),
+        "to": s(ruds, "downStationName"),
+        "final": s(ruds, "endStationName"),
+        "viaStops": if via > 0 { via } else { 0 },
+        "distance": parse_cn_distance(&s(ruds, "busDis")),
+        "first": first,
+        "last": last,
+        "fare": s(&bean, "comments"),
+        "hasReal": num(&bean, "hasReal") == 1.0,
+        "arrivalTip": s(ruds, "costTm"),
+    })
+}
+
+/// 供 CMD112 刷新的第一段实时查询参数
+fn real_query(p: &Value) -> Value {
+    let lines = arr(p, "lines");
+    let l0 = lines.first().cloned().unwrap_or_else(|| json!({}));
+    json!({
+        "line": s(&l0, "lineNames"),
+        "dir": s(&l0, "dirs"),
+        "order": s(&l0, "orders"),
+        "station": s(&l0, "stations"),
+    })
+}
+
+/// CMD=118 动态换乘。起终点名为必填，坐标（GCJ-02）可选；strategy 仅在
+/// 内核对方案重排序：0=推荐(上游序) 1=换乘少 2=步行少 3=时间短。
+pub fn transfer(
+    city: &str,
+    origin_name: &str, olat: &str, olng: &str,
+    dest_name: &str, dlat: &str, dlng: &str,
+    strategy: i64,
+) -> Result<Value, String> {
+    let raw = call(&[
+        ("CMD", "118"),
+        ("CITYNAME", city),
+        ("STARTPOINTNAME", origin_name),
+        ("STARTPOINTLNG", olng),
+        ("STARTPOINTLAT", olat),
+        ("ENDPOINTNAME", dest_name),
+        ("ENDPOINTLNG", dlng),
+        ("ENDPOINTLAT", dlat),
+        ("CITYKEY", ""),
+    ])?;
+
+    let mut plans: Vec<Value> = Vec::new();
+    for p in arr(&raw, "info") {
+        let mut segs: Vec<Value> = Vec::new();
+        let start_walk = parse_cn_distance(&s(p, "startWalkDistance"));
+        if start_walk > 0 {
+            segs.push(json!({
+                "type": "walk", "distance": start_walk, "duration": 0,
+                "steps": [], "from": "", "to": s(p, "startName"),
+            }));
+        }
+        let mut legs = 0i64;
+        for key in ["routeUpDownSimple1", "routeUpDownSimple2", "routeUpDownSimple3"] {
+            let seg = arr(p, key);
+            if seg.is_empty() {
+                continue;
+            }
+            // 同组内是"或"的备选线路，只取首选，其余记为 alts
+            segs.push(bus_seg(&seg[0]));
+            legs += 1;
+            if seg.len() > 1 {
+                let alts: Vec<String> = seg[1..].iter().map(|r| s(r, "routeName")).collect();
+                if let Some(last) = segs.last_mut() {
+                    last["alts"] = json!(alts);
+                }
+            }
+            // 段间步行
+            let walk = parse_cn_distance(&s(p, if legs == 1 { "firstWalkDistance" } else { "secondWalkDistance" }));
+            if walk > 0 {
+                segs.push(json!({
+                    "type": "walk", "distance": walk, "duration": 0, "steps": [],
+                    "from": seg[0].get("downStationName").and_then(|v| v.as_str()).unwrap_or(""),
+                    "to": "",
+                }));
+            }
+        }
+        let end_walk = parse_cn_distance(&s(p, "endWalkDistance"));
+        if end_walk > 0 {
+            segs.push(json!({
+                "type": "walk", "distance": end_walk, "duration": 0, "steps": [],
+                "from": "", "to": s(p, "endName"),
+            }));
+        }
+        plans.push(json!({
+            // 与车来了源统一：duration 用秒（UI 统一 /60 显示分钟）
+            "duration": parse_cn_duration(&s(p, "totalTime")) * 60,
+            "durationText": s(p, "totalTime"),
+            "walk": parse_cn_distance(&s(p, "totalWalkDistance")),
+            "distance": parse_cn_distance(&s(p, "totalBusDistance")),
+            "transfers": if legs > 0 { legs - 1 } else { 0 },
+            "stationNum": s(p, "stationNum"),
+            "segments": segs,
+            "realQuery": real_query(p),
+        }));
+    }
+
+    // 上游无策略参数，客户端排序实现"时间短/步行少/换乘少"
+    let key = |p: &Value| -> (i64, i64, i64) {
+        match strategy {
+            1 => (num(p, "transfers") as i64, num(p, "duration") as i64, num(p, "walk") as i64),
+            2 => (num(p, "walk") as i64, num(p, "duration") as i64, num(p, "transfers") as i64),
+            3 => (num(p, "duration") as i64, num(p, "transfers") as i64, num(p, "walk") as i64),
+            _ => (0, 0, 0),
+        }
+    };
+    if strategy != 0 {
+        plans.sort_by_key(key);
+    }
+
+    // 乘车段补 ml token（与线路详情页共用），点进即可看实时车辆
+    for p in plans.iter_mut() {
+        if let Some(segs) = p.get_mut("segments").and_then(|v| v.as_array_mut()) {
+            for sg in segs.iter_mut() {
+                if sg.get("type").and_then(|v| v.as_str()) == Some("bus") {
+                    let name = sg.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    let uod = sg.get("uod").and_then(|v| v.as_str()).unwrap_or("1").to_string();
+                    sg["lineId"] = json!(format!("ml|{city}|{name}|{uod}"));
+                }
+            }
+        }
+    }
+
+    Ok(json!({
+        "origin": origin_name,
+        "destination": dest_name,
+        "source": "mygolbs",
+        "plans": plans,
+        "excluded": 0,
+        "note": "",
+    }))
+}
+
+/// CMD=112 方案实时（对应 H5 每 10 秒刷新的首段车辆预告）
+pub fn transfer_real(city: &str, line: &str, dir: &str, order: &str, station: &str) -> Result<Value, String> {
+    let raw = call(&[
+        ("CMD", "112"),
+        ("CITYNAME", city),
+        ("REALLINE", line),
+        ("REALDIR", dir),
+        ("STATIONORDER", order),
+        ("STATIONNAME", station),
+        ("CITYKEY", ""),
+    ])?;
+    let items: Vec<Value> = arr(&raw, "data")
+        .iter()
+        .map(|i| {
+            let mut text = format!("{} ", s(i, "name"));
+            let sta = s(i, "staNum");
+            let plantime = s(i, "plantime");
+            if sta == "等待发车" && !plantime.is_empty() {
+                text.push_str(&format!("预计发车 {plantime}"));
+            } else {
+                let cost = s(i, "costTm");
+                if !cost.is_empty() {
+                    text.push_str(&format!("{sta} · {cost}"));
+                } else {
+                    text.push_str(&sta);
+                }
+            }
+            json!({
+                "name": s(i, "name"),
+                "text": text.trim().to_string(),
+                "staNum": sta,
+                "costTm": s(i, "costTm"),
+                "plantime": plantime,
+            })
+        })
+        .collect();
+    Ok(json!({ "items": items, "source": "mygolbs" }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -672,6 +922,18 @@ mod tests {
         assert_eq!(parse_line_token("ml|东阳市|1路|2").unwrap(), ("1路".into(), 2));
         assert_eq!(parse_stop_token("ms|东阳市|朝庄").unwrap(), "朝庄");
         assert!(parse_line_token("bad").is_err());
+    }
+
+    #[test]
+    fn cn_duration_and_distance() {
+        assert_eq!(parse_cn_duration("1小时12分钟"), 72);
+        assert_eq!(parse_cn_duration("15分钟"), 15);
+        assert_eq!(parse_cn_duration("1小时"), 60);
+        assert_eq!(parse_cn_duration(""), 0);
+        assert_eq!(parse_cn_distance("1.8公里"), 1800);
+        assert_eq!(parse_cn_distance("300米"), 300);
+        assert_eq!(parse_cn_distance("12公里"), 12000);
+        assert_eq!(parse_cn_distance(""), 0);
     }
 
     #[test]

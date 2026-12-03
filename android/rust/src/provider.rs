@@ -392,8 +392,34 @@ pub fn plan_transit(
     let mut st = lock();
     ensure_started(&mut st);
     if st.mode == Mode::Live {
-        if mygolbs::split_city(city).is_some() {
-            return mg_error("路线规划暂仅支持车来了数据源城市（掌上公交城市无换乘协议）".into());
+        if let Some(name) = mygolbs::split_city(city) {
+            return if st.mg_ok {
+                // 掌上公交用高德 GCJ-02：GPS(WGS-84) 起点需纠偏，POI(gcj) 直传
+                let to_gcj = |lat: &str, lng: &str, ty: &str| -> (String, String) {
+                    if ty == "gcj" {
+                        (lat.to_string(), lng.to_string())
+                    } else {
+                        match (lat.parse::<f64>(), lng.parse::<f64>()) {
+                            (Ok(la), Ok(ln)) => {
+                                let (a, b) = mygolbs::wgs84_to_gcj02(la, ln);
+                                (format!("{a:.6}"), format!("{b:.6}"))
+                            }
+                            _ => (lat.to_string(), lng.to_string()),
+                        }
+                    }
+                };
+                let (ola, oln) = to_gcj(olat, olng, otype);
+                let (dla, dln) = to_gcj(dlat, dlng, dtype);
+                match mygolbs::transfer(
+                    name, origin_name, &ola, &oln,
+                    dest_name, &dla, &dln, strategy,
+                ) {
+                    Ok(v) => v,
+                    Err(e) => mg_error(e),
+                }
+            } else {
+                mg_error("掌上公交数据源未连通".into())
+            };
         }
         return live_or_mock(
             &mut st,
@@ -405,4 +431,24 @@ pub fn plan_transit(
         );
     }
     json!({ "error": "实时数据源未连通，路线规划不可用", "plans": [] })
+}
+
+/// 方案首段实时预告（仅掌上公交源，CMD=112）
+pub fn plan_real(city: &str, line: &str, dir: &str, order: &str, station: &str) -> Value {
+    let mut st = lock();
+    ensure_started(&mut st);
+    if st.mode == Mode::Live {
+        if let Some(name) = mygolbs::split_city(city) {
+            return if st.mg_ok {
+                match mygolbs::transfer_real(name, line, dir, order, station) {
+                    Ok(v) => v,
+                    Err(e) => mg_error(e),
+                }
+            } else {
+                mg_error("掌上公交数据源未连通".into())
+            };
+        }
+        return json!({ "items": [] });
+    }
+    json!({ "items": [], "error": "实时数据源未连通" })
 }

@@ -4,6 +4,8 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -54,6 +56,8 @@ data class UiState(
     val planExcludeRail: Boolean = false,
     val planLoading: Boolean = false,
     val planResult: List<TransitPlan> = emptyList(),
+    /** 方案首段实时预告（掌上公交源）：方案下标 → 预告文本 */
+    val planReal: Map<Int, String> = emptyMap(),
     val planNote: String = "",
     val planHint: String = "",
     val planPick: Int = -1,
@@ -98,7 +102,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 platforms = emptyList(), stopName = "", stopPhysicalId = "", stopNamesake = "",
                 lastLat = null, lastLng = null, nearbyHint = "",
                 planOrigin = null, planDest = null, planResult = emptyList(),
-                planNote = "", planHint = "", planPick = -1,
+                planNote = "", planHint = "", planPick = -1, planReal = emptyMap(),
             )
         }
         launchSafe { loadNearby() }
@@ -505,7 +509,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update {
             it.copy(
                 planOrigin = null, planDest = null, planResult = emptyList(),
-                planNote = "", planHint = "", planPick = -1, query = "", search = null,
+                planNote = "", planHint = "", planPick = -1, planReal = emptyMap(), query = "", search = null,
             )
         }
     }
@@ -516,12 +520,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val origin = st.planOrigin ?: return
         val dest = st.planDest ?: return
         viewModelScope.launch {
-            _ui.update { it.copy(planLoading = true, planResult = emptyList(), planNote = "") }
+            _ui.update { it.copy(planLoading = true, planResult = emptyList(), planNote = "", planReal = emptyMap()) }
             try {
                 val r = repo.plan(st.cityId, origin, dest, st.planStrategy, st.planExcludeRail)
                 AppLogger.log(
                     getApplication(), "plan",
-                    "o=${origin.name} d=${dest.name} s=${st.planStrategy} rail=${st.planExcludeRail} plans=${r.plans.size} excluded=${r.excluded}",
+                    "o=${origin.name} d=${dest.name} s=${st.planStrategy} rail=${st.planExcludeRail} plans=${r.plans.size} excluded=${r.excluded} src=${r.source}",
                 )
                 _ui.update {
                     it.copy(
@@ -533,11 +537,36 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         },
                     )
                 }
+                refreshPlanReal()
             } catch (e: Throwable) {
                 AppLogger.log(getApplication(), "error", "规划失败: ${e.message}")
                 _ui.update { it.copy(planLoading = false) }
                 fail(e)
             }
+        }
+    }
+
+    /** 拉取各方案首段的实时预告（仅掌上公交源方案带 realQuery），并发刷新。 */
+    fun refreshPlanReal() {
+        val st = _ui.value
+        val targets = st.planResult.withIndex().filter { it.value.realQuery != null }
+        if (targets.isEmpty()) return
+        viewModelScope.launch {
+            val pairs = targets.mapNotNull { (idx, plan) ->
+                val q = plan.realQuery ?: return@mapNotNull null
+                async {
+                    try {
+                        val items = repo.planReal(st.cityId, q)
+                        val text = items.firstOrNull()?.text?.takeIf { it.isNotBlank() }
+                            ?: return@async null
+                        idx to text
+                    } catch (_: Throwable) {
+                        // 单个方案实时失败不打扰整体
+                        null
+                    }
+                }
+            }.awaitAll().filterNotNull()
+            if (pairs.isNotEmpty()) _ui.update { it.copy(planReal = pairs.toMap()) }
         }
     }
 

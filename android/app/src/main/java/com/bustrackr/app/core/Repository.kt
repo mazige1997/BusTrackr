@@ -72,6 +72,14 @@ class Repository {
         return PlanResult(RustBridge.call("/api/plan", q))
     }
 
+    /** 方案首段实时预告（掌上公交源 CMD112）。 */
+    suspend fun planReal(cityId: String, q: PlanRealQuery): List<PlanRealItem> {
+        val qs = "cityId=$cityId&line=${enc(q.line)}&dir=${enc(q.dir)}&order=${enc(q.order)}&station=${enc(q.station)}"
+        val json = RustBridge.call("/api/plan_real", qs)
+        val a = json.optJSONArray("items") ?: return emptyList()
+        return (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map(::PlanRealItem)
+    }
+
     suspend fun stopDetail(
         cityId: String,
         physicalId: String,

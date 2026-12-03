@@ -91,6 +91,16 @@ fun PlanScreen(vm: AppViewModel) {
         }
     }
 
+    // 有实时预告的方案（掌上公交源）每 30 秒自动刷新首段车辆预告
+    LaunchedEffect(ui.planResult) {
+        if (ui.planResult.any { it.realQuery != null }) {
+            while (true) {
+                kotlinx.coroutines.delay(30_000)
+                vm.refreshPlanReal()
+            }
+        }
+    }
+
     // 选点模式：搜索地名/站点后一键设为起点或终点
     if (ui.planPick >= 0) {
         PlanPlacePicker(vm)
@@ -116,7 +126,7 @@ fun PlanScreen(vm: AppViewModel) {
                 item { EmptyHint("选择起点和终点，为你规划公交 · 地铁方案") }
             ui.planResult.isEmpty() -> item { EmptyHint("没有找到合适的公交方案") }
             else -> itemsIndexed(ui.planResult) { index, plan ->
-                PlanCard(index, plan, vm)
+                PlanCard(index, plan, ui.planReal[index], vm)
             }
         }
         if (ui.planNote.isNotBlank() && ui.planResult.isNotEmpty()) {
@@ -352,7 +362,7 @@ private fun PlanPlacePicker(vm: AppViewModel) {
 
 /** 一个方案卡：总耗时 + 步行/换乘摘要，点开看分段明细。 */
 @Composable
-private fun PlanCard(index: Int, plan: TransitPlan, vm: AppViewModel) {
+private fun PlanCard(index: Int, plan: TransitPlan, realText: String?, vm: AppViewModel) {
     var expanded by remember(plan) { mutableStateOf(index == 0) }
     Card(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
@@ -363,7 +373,7 @@ private fun PlanCard(index: Int, plan: TransitPlan, vm: AppViewModel) {
         Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "${plan.duration / 60} 分钟",
+                    plan.durationText.ifBlank { "${plan.duration / 60} 分钟" },
                     style = MaterialTheme.typography.headlineSmall,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -392,11 +402,26 @@ private fun PlanCard(index: Int, plan: TransitPlan, vm: AppViewModel) {
                 buildString {
                     append("步行 ${fmtMeters(plan.walk)}")
                     append(" · 换乘 ${maxOf(plan.transfers - 1, 0)} 次")
-                    append(" · 全程 ${fmtMeters(plan.distance)}")
+                    if (plan.stationNum.isNotBlank()) append(" · 乘车 ${plan.stationNum}")
+                    if (plan.distance > 0) append(" · 全程 ${fmtMeters(plan.distance)}")
                 },
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (!realText.isNullOrBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                ) {
+                    Text(
+                        "首段 " + realText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+            }
             if (expanded) {
                 Spacer(Modifier.height(10.dp))
                 plan.segments.forEachIndexed { i, seg ->
@@ -430,7 +455,11 @@ private fun SegmentRow(seg: PlanSegment, vm: AppViewModel) {
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    "步行 ${fmtMeters(seg.distance)} · 约 ${maxOf(seg.duration / 60, 1)} 分",
+                    buildString {
+                        append("步行 ${fmtMeters(seg.distance)}")
+                        if (seg.duration > 0) append(" · 约 ${seg.duration / 60} 分")
+                        if (seg.to.isNotBlank()) append(" · 前往 ${seg.to}")
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 seg.steps.take(4).forEach { step ->
@@ -487,24 +516,39 @@ private fun SegmentRow(seg: PlanSegment, vm: AppViewModel) {
             )
             Text(
                 buildString {
-                    if (seg.viaStops > 0) append("途经 ${seg.viaStops} 站")
-                    append(" · 约 ${seg.duration / 60} 分")
+                    if (seg.viaStops > 0) append("乘坐 ${seg.viaStops} 站")
+                    if (seg.duration > 0) append(" · 约 ${seg.duration / 60} 分")
                     if (seg.firstTime.isNotBlank()) append(" · 运营 ${seg.firstTime}-${seg.lastTime}")
+                    if (seg.fare.isNotBlank()) append(" · ${seg.fare}")
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (seg.arrivalTip.isNotBlank()) {
+                Text(
+                    "首车 ${seg.arrivalTip}到上车站",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            if (seg.alts.isNotEmpty()) {
+                Text(
+                    "或乘：" + seg.alts.joinToString(" / "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }
 
-/** 上游线路色 "r,g,b" → Color；无效值回退主题色。 */
+/** 上游线路色 "r,g,b" → Color；无效值回退 App 主蓝。 */
 private fun segColor(rgb: String): Color {
     val parts = rgb.split(",").mapNotNull { it.trim().toIntOrNull() }
     return if (parts.size == 3 && parts.all { it in 0..255 }) {
         Color(red = parts[0], green = parts[1], blue = parts[2])
     } else {
-        Color.Gray
+        Color(0xFF2563EB)
     }
 }
 

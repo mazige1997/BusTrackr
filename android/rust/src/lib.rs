@@ -113,6 +113,15 @@ fn route(path: &str, q: &Query) -> Value {
             q.get("excludeRail") == "1",
         );
     }
+    if path == "/api/plan_real" {
+        return provider::plan_real(
+            q.get("cityId"),
+            q.get("line"),
+            q.get("dir"),
+            q.get("order"),
+            q.get("station"),
+        );
+    }
     if let Some(rest) = path.strip_prefix("/api/stop/") {
         // 掌上公交的站点 ID 含中文与 '|'，路径段需先解码（车来的纯数字 ID 解码后不变）
         return provider::stop_detail(
