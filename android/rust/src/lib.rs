@@ -139,12 +139,29 @@ fn route(path: &str, q: &Query) -> Value {
     json!({ "error": "unknown endpoint", "path": path })
 }
 
+/// 上游已知数据错误修正表：序列化后的 JSON 文本里统一替换，全接口全页面生效。
+/// 来源实测：车来了接口把团风 501 第 11 站"方高坪镇"错写为"高方坪镇"。
+/// 扩展方式：直接往表里追加 (错误写法, 正确写法) 对。
+const KNOWN_TYPOS: &[(&str, &str)] = &[("高方坪镇", "方高坪镇")];
+
+fn fix_known_typos(json: String) -> String {
+    let mut out = json;
+    for (bad, good) in KNOWN_TYPOS {
+        if out.contains(bad) {
+            out = out.replace(bad, good);
+        }
+    }
+    out
+}
+
 pub fn dispatch(path: &str, query: &str) -> String {
     let q = Query::parse(query);
     // 任何内核 panic 都不能杀死 App：转成 JSON 错误交给上层显示与记录
     let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| route(path, &q)));
     match caught {
-        Ok(v) => serde_json::to_string(&v).unwrap_or_else(|_| "{\"error\":\"serialize\"}".into()),
+        Ok(v) => serde_json::to_string(&v)
+            .map(fix_known_typos)
+            .unwrap_or_else(|_| "{\"error\":\"serialize\"}".into()),
         Err(payload) => {
             let msg = payload
                 .downcast_ref::<&str>()
@@ -195,6 +212,13 @@ pub extern "C" fn Java_com_bustrackr_app_core_RustBridge_nativeVersion(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn known_typos_fixed_in_output() {
+        // 上游把团风 501 第 11 站"方高坪镇"错写为"高方坪镇"，输出统一纠正
+        assert_eq!(fix_known_typos("{\"sn\":\"高方坪镇\"}".into()), "{\"sn\":\"方高坪镇\"}");
+        assert!(fix_known_typos("{\"a\":\"正常站名\"}".into()).contains("正常站名"));
+    }
 
     #[test]
     fn mock_status_and_search() {
