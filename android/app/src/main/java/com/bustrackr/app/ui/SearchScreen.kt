@@ -260,7 +260,7 @@ private fun LineCard(line: LineGroup, onClick: (String) -> Unit) {
 }
 
 @Composable
-private fun ResultCard(title: String, subtitle: String, onClick: () -> Unit) {
+fun ResultCard(title: String, subtitle: String, onClick: () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp),
         shape = MaterialTheme.shapes.medium,

@@ -104,6 +104,15 @@ fn route(path: &str, q: &Query) -> Value {
             q.int("direction").unwrap_or(0),
         );
     }
+    if path == "/api/plan" {
+        return provider::plan_transit(
+            q.get("cityId"),
+            q.get("on"), q.get("olat"), q.get("olng"), q.get("otype"),
+            q.get("dn"), q.get("dlat"), q.get("dlng"), q.get("dtype"),
+            q.int("strategy").unwrap_or(0).clamp(0, 3),
+            q.get("excludeRail") == "1",
+        );
+    }
     if let Some(rest) = path.strip_prefix("/api/stop/") {
         // 掌上公交的站点 ID 含中文与 '|'，路径段需先解码（车来的纯数字 ID 解码后不变）
         return provider::stop_detail(
@@ -261,5 +270,19 @@ mod tests {
     fn query_decode() {
         let q = Query::parse("cityId=034&q=%E4%BA%BA%E6%B0%91%E5%B9%BF%E5%9C%BA+%E7%AB%99");
         assert_eq!(q.get("q"), "人民广场 站");
+    }
+
+    #[test]
+    fn plan_requires_live_source() {
+        // 模拟引擎没有真实路网：规划接口在 mock 模式必须返回明确错误而不是编造方案
+        dispatch("/api/status", "forceMock=1");
+        let out: Value = serde_json::from_str(&dispatch(
+            "/api/plan",
+            "cityId=034&on=%E4%BA%BA%E6%B0%91%E5%B9%BF%E5%9C%BA&olat=31.2335&olng=121.4696&otype=gcj&dn=%E8%99%B9%E6%A1%A5&dlat=31.1946&dlng=121.3208&dtype=gcj&strategy=0&excludeRail=0",
+        ))
+        .unwrap();
+        assert!(out.get("error").is_some());
+        assert!(out["plans"].as_array().unwrap().is_empty());
+        dispatch("/api/status", "forceMock=0");
     }
 }

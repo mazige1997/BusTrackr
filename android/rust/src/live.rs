@@ -123,6 +123,13 @@ fn http_get(_url: &str) -> Result<String, String> {
 fn get_json(url: &str, params: &[(String, String)], encrypted: bool) -> Result<Value, String> {
     let mut all = defaults();
     all.extend_from_slice(params);
+    // 后写的参数覆盖默认值（如规划接口把 gpstype 覆盖为 gcj），重复键会被上游 WAF 拒绝
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for i in (0..all.len()).rev() {
+        if !seen.insert(all[i].0.clone()) {
+            all.remove(i);
+        }
+    }
     if encrypted {
         let sign = sign_of(&all);
         all.push(("cryptoSign".to_string(), sign));
@@ -504,4 +511,163 @@ pub fn timetable(city: &str, line_id: &str, line_no: &str, direction: i64) -> Re
         "rows": rows,
         "note": if kind == 2 { "该线路按固定间隔发车，上游不提供逐班时刻。" } else { "" },
     }))
+}
+
+// ==================== 公交换乘规划（对应小程序"路线规划"） ====================
+
+/// 视为"高铁/铁路类"的线路名关键词（"不坐高铁"开关据此过滤整个方案）。
+const RAIL_KEYWORDS: [&str; 5] = ["高铁", "城际", "市域", "动车", "铁路"];
+
+fn fmt_hhmm(t: &str) -> String {
+    if t.len() >= 4 && t.chars().all(|c| c.is_ascii_digit()) {
+        format!("{}:{}", &t[..2], &t[2..])
+    } else {
+        String::new()
+    }
+}
+
+fn is_rail_segment(seg: &Value) -> bool {
+    let name = s(seg, "name");
+    RAIL_KEYWORDS.iter().any(|k| name.contains(k))
+}
+
+/// 公交+地铁换乘规划。strategy: 0=推荐 1=换乘少 2=步行少 3=时间短（上游该策略基本只回纯公交）。
+/// 起终点坐标可各自携带坐标系标注（otype/dtype: "wgs"|"gcj"），wgs 在内核统一纠偏为 GCJ-02。
+pub fn plan_transit(
+    city: &str,
+    origin_name: &str, olat: &str, olng: &str, otype: &str,
+    dest_name: &str, dlat: &str, dlng: &str, dtype: &str,
+    strategy: i64, exclude_rail: bool,
+) -> Result<Value, String> {
+    let to_gcj = |lat: &str, lng: &str, ty: &str, what: &str| -> Result<(String, String), String> {
+        let la: f64 = lat.parse().map_err(|_| format!("{what}纬度非法"))?;
+        let ln: f64 = lng.parse().map_err(|_| format!("{what}经度非法"))?;
+        if ty == "gcj" {
+            Ok((format!("{la:.6}"), format!("{ln:.6}")))
+        } else {
+            let (a, b) = crate::mygolbs::wgs84_to_gcj02(la, ln);
+            Ok((format!("{a:.6}"), format!("{b:.6}")))
+        }
+    };
+    let (ola, oln) = to_gcj(olat, olng, otype, "起点")?;
+    let (dla, dln) = to_gcj(dlat, dlng, dtype, "终点")?;
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis().to_string())
+        .unwrap_or_default();
+    let raw = get_json(
+        &format!("{}/transfer/transit!integrate.action", API),
+        &[
+            pp("cityId", city),
+            pp("localCityId", city),
+            pp("origin_name", origin_name),
+            pp("origin_lat", ola),
+            pp("origin_lng", oln),
+            pp("dest_name", dest_name),
+            pp("dest_lat", dla),
+            pp("dest_lng", dln),
+            pp("gpstype", "gcj"),
+            pp("geo_type", "gcj"),
+            pp("strategy", strategy.to_string()),
+            pp("isSelectTime", "0"),
+            pp("departure_time", now_ms),
+        ],
+        true,
+    )?;
+    let route = obj(&raw, "route").cloned().unwrap_or_else(|| json!({}));
+
+    let mut excluded = 0i64;
+    let mut plans: Vec<Value> = Vec::new();
+    for p in arr(&route, "transits") {
+        let mut segs: Vec<Value> = Vec::new();
+        for sg in arr(p, "segments") {
+            if let Some(w) = obj(&sg, "walking") {
+                let dist = num(w, "distance");
+                if dist > 0.0 {
+                    segs.push(json!({
+                        "type": "walk",
+                        "distance": dist as i64,
+                        "duration": num(w, "duration") as i64,
+                        "steps": arr(w, "steps").iter().map(|st| json!({
+                            "road": s(st, "road"),
+                            "text": s_or(st, "instruction", ""),
+                        })).collect::<Vec<_>>(),
+                    }));
+                }
+            }
+            let bus = obj(&sg, "bus");
+            if let Some(bl) = bus.and_then(|b| arr(b, "buslines").first().cloned()) {
+                let dep = obj(&bl, "departure_stop").cloned().unwrap_or_else(|| json!({}));
+                let dst = obj(&bl, "arrival_stop").cloned().unwrap_or_else(|| json!({}));
+                segs.push(json!({
+                    "type": "bus",
+                    "name": s(&bl, "name"),
+                    "lineId": s(&bl, "lineId"),
+                    "metro": num(&bl, "lineType") == 1.0,
+                    "typeText": s_or(&bl, "type", ""),
+                    "color": s_or(&bl, "color", ""),
+                    "from": s(&dep, "name"), "to": s(&dst, "name"),
+                    "depStId": s(&dep, "sId"), "arrStId": s(&dst, "sId"),
+                    "final": s_or(&bl, "final_station", ""),
+                    "viaStops": num(&bl, "via_num") as i64,
+                    "duration": num(&bl, "duration") as i64,
+                    "distance": num(&bl, "distance") as i64,
+                    "first": fmt_hhmm(&s_or(&bl, "station_start_time", "")),
+                    "last": fmt_hhmm(&s_or(&bl, "station_end_time", "")),
+                }));
+            }
+        }
+        // "不坐高铁"：方案内任一乘车段命中铁路类关键词即整体剔除
+        if exclude_rail && segs.iter().any(is_rail_segment) {
+            excluded += 1;
+            continue;
+        }
+        plans.push(json!({
+            "duration": num(p, "duration") as i64,
+            "walk": num(p, "walking_distance") as i64,
+            "distance": num(p, "distance") as i64,
+            "tag": s(p, "tag"),
+            "transfers": num(p, "cc") as i64,
+            "segments": segs,
+        }));
+    }
+
+    // strategy=3 上游经常只回纯公交方案（即使有更快的地铁直达），提示用户切回"推荐"
+    let has_metro = plans.iter().any(|p| {
+        arr(p, "segments").iter().any(|sg| is_true(sg, "metro"))
+    });
+    let mut note = String::new();
+    if strategy == 3 && !plans.is_empty() && !has_metro {
+        note = "“时间短”策略上游只搜纯公交方案；若行程可能有地铁直达，可切回“推荐”对比。".to_string();
+    }
+
+    Ok(json!({
+        "origin": origin_name,
+        "destination": dest_name,
+        "straightDistance": num(&route, "distance") as i64,
+        "plans": plans,
+        "excluded": excluded,
+        "note": note,
+    }))
+}
+
+#[cfg(test)]
+mod plan_tests {
+    use super::*;
+
+    #[test]
+    fn hhmm_formatting() {
+        assert_eq!(fmt_hhmm("0537"), "05:37");
+        assert_eq!(fmt_hhmm("2330"), "23:30");
+        assert_eq!(fmt_hhmm(""), "");
+        assert_eq!(fmt_hhmm("abc"), "");
+    }
+
+    #[test]
+    fn rail_keywords_detected() {
+        assert!(is_rail_segment(&json!({"name": "G123高铁"})));
+        assert!(is_rail_segment(&json!({"name": "市域铁路S1线"})));
+        assert!(!is_rail_segment(&json!({"name": "地铁2号线"})));
+        assert!(!is_rail_segment(&json!({"name": "71路"})));
+    }
 }

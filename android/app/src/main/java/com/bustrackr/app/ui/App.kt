@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AltRoute
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.NearMe
@@ -86,6 +87,7 @@ fun App(vm: AppViewModel) {
                     NavigationBar {
                         val items = listOf(
                             Icons.Filled.NearMe to "附近",
+                            Icons.Filled.AltRoute to "规划",
                             Icons.Filled.Settings to "关于",
                         )
                         items.forEachIndexed { index, (icon, label) ->
@@ -103,6 +105,7 @@ fun App(vm: AppViewModel) {
             Box(Modifier.padding(padding).fillMaxSize()) {
                 when (ui.tab) {
                     0 -> NearbyScreen(vm)
+                    1 -> PlanScreen(vm)
                     else -> AboutScreen(vm)
                 }
                 // 站点详情覆盖层：右侧滑入（closing 期间保留画面播退出动画）

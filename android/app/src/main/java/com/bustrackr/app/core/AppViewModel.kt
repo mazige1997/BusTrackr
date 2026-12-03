@@ -47,6 +47,16 @@ data class UiState(
     val reminderMinutes: Int = 2,
     val reminderLineId: String? = null,
     val reminderStopName: String = "",
+    // 路线规划：起终点、策略与结果（planPick: -1 无 0 选起点 1 选终点）
+    val planOrigin: PlanPlace? = null,
+    val planDest: PlanPlace? = null,
+    val planStrategy: Int = 0,
+    val planExcludeRail: Boolean = false,
+    val planLoading: Boolean = false,
+    val planResult: List<TransitPlan> = emptyList(),
+    val planNote: String = "",
+    val planHint: String = "",
+    val planPick: Int = -1,
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -87,6 +97,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 cityId = id, query = "", search = null, nearby = emptyList(),
                 platforms = emptyList(), stopName = "", stopPhysicalId = "", stopNamesake = "",
                 lastLat = null, lastLng = null, nearbyHint = "",
+                planOrigin = null, planDest = null, planResult = emptyList(),
+                planNote = "", planHint = "", planPick = -1,
             )
         }
         launchSafe { loadNearby() }
@@ -429,6 +441,103 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _ui.update { it.copy(fullCities = all) }
         } catch (e: Throwable) {
             fail(e)
+        }
+    }
+
+    // ===== 路线规划 =====
+
+    fun startPlanPick(target: Int) {
+        _ui.update { it.copy(planPick = target, query = "", search = null) }
+    }
+
+    fun cancelPlanPick() {
+        _ui.update { it.copy(planPick = -1, query = "", search = null) }
+    }
+
+    /** 从搜索结果（站点/POI）选定起点或终点，两端齐备后自动请求规划。 */
+    fun pickPlanPlace(name: String, lat: Double, lng: Double, gcj: Boolean) {
+        val target = _ui.value.planPick
+        if (target != 0 && target != 1) return
+        val place = PlanPlace(name, lat, lng, gcj)
+        _ui.update {
+            val next = if (target == 0) it.copy(planOrigin = place, planPick = -1)
+            else it.copy(planDest = place, planPick = -1)
+            next.copy(query = "", search = null)
+        }
+        requestPlan()
+    }
+
+    /** 起点用手机定位；无定位时尝试现场取一次，仍失败则提示手动选择。 */
+    fun setPlanOriginHere() = launchSafe {
+        var coords = _ui.value.lastLat?.let { lat -> _ui.value.lastLng?.let { lng -> lat to lng } }
+        if (coords == null) {
+            val loc = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                LocationHelper.current(getApplication())
+            }
+            if (loc == null) {
+                _ui.update { it.copy(planHint = "无法获取定位，可搜索地名手动选择起点") }
+                return@launchSafe
+            }
+            coords = loc.first to loc.second
+            _ui.update { it.copy(hasLocation = true, lastLat = loc.first, lastLng = loc.second) }
+        }
+        val (la, ln) = coords
+        _ui.update { it.copy(planOrigin = PlanPlace("我的位置", la, ln, gcj = false), planHint = "") }
+        requestPlan()
+    }
+
+    fun swapPlanEnds() {
+        _ui.update { it.copy(planOrigin = it.planDest, planDest = it.planOrigin) }
+        requestPlan()
+    }
+
+    fun setPlanStrategy(strategy: Int) {
+        _ui.update { it.copy(planStrategy = strategy) }
+        requestPlan()
+    }
+
+    fun setPlanExcludeRail(value: Boolean) {
+        _ui.update { it.copy(planExcludeRail = value) }
+        requestPlan()
+    }
+
+    fun clearPlan() {
+        _ui.update {
+            it.copy(
+                planOrigin = null, planDest = null, planResult = emptyList(),
+                planNote = "", planHint = "", planPick = -1, query = "", search = null,
+            )
+        }
+    }
+
+    /** 两端齐备即发起规划；失败弹错误条，不打扰既有结果。 */
+    private fun requestPlan() {
+        val st = _ui.value
+        val origin = st.planOrigin ?: return
+        val dest = st.planDest ?: return
+        viewModelScope.launch {
+            _ui.update { it.copy(planLoading = true, planResult = emptyList(), planNote = "") }
+            try {
+                val r = repo.plan(st.cityId, origin, dest, st.planStrategy, st.planExcludeRail)
+                AppLogger.log(
+                    getApplication(), "plan",
+                    "o=${origin.name} d=${dest.name} s=${st.planStrategy} rail=${st.planExcludeRail} plans=${r.plans.size} excluded=${r.excluded}",
+                )
+                _ui.update {
+                    it.copy(
+                        planLoading = false,
+                        planResult = r.plans,
+                        planNote = buildString {
+                            if (r.excluded > 0) append("已按“不坐高铁”过滤 ${r.excluded} 个方案。")
+                            append(r.note)
+                        },
+                    )
+                }
+            } catch (e: Throwable) {
+                AppLogger.log(getApplication(), "error", "规划失败: ${e.message}")
+                _ui.update { it.copy(planLoading = false) }
+                fail(e)
+            }
         }
     }
 

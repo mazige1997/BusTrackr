@@ -52,6 +52,26 @@ class Repository {
         }
     }
 
+    /**
+     * 公交换乘规划（车来了数据源）。
+     * strategy: 0=推荐 1=换乘少 2=步行少 3=时间短；起终点坐标由内核统一纠偏为 GCJ-02。
+     */
+    suspend fun plan(
+        cityId: String,
+        origin: PlanPlace,
+        dest: PlanPlace,
+        strategy: Int,
+        excludeRail: Boolean,
+    ): PlanResult {
+        val q = buildString {
+            append("cityId=$cityId")
+            append("&on=${enc(origin.name)}&olat=${origin.lat}&olng=${origin.lng}&otype=${if (origin.gcj) "gcj" else "wgs"}")
+            append("&dn=${enc(dest.name)}&dlat=${dest.lat}&dlng=${dest.lng}&dtype=${if (dest.gcj) "gcj" else "wgs"}")
+            append("&strategy=$strategy&excludeRail=${if (excludeRail) 1 else 0}")
+        }
+        return PlanResult(RustBridge.call("/api/plan", q))
+    }
+
     suspend fun stopDetail(
         cityId: String,
         physicalId: String,

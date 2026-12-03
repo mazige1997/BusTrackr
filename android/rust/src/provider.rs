@@ -380,3 +380,29 @@ pub fn timetable(city: &str, id: &str, no: &str, direction: i64) -> Value {
     }
     mock::timetable(city, id)
 }
+
+/// 公交换乘规划：仅车来了数据源支持（掌上公交无该协议，模拟引擎无真实路网）。
+#[allow(clippy::too_many_arguments)]
+pub fn plan_transit(
+    city: &str,
+    origin_name: &str, olat: &str, olng: &str, otype: &str,
+    dest_name: &str, dlat: &str, dlng: &str, dtype: &str,
+    strategy: i64, exclude_rail: bool,
+) -> Value {
+    let mut st = lock();
+    ensure_started(&mut st);
+    if st.mode == Mode::Live {
+        if mygolbs::split_city(city).is_some() {
+            return mg_error("路线规划暂仅支持车来了数据源城市（掌上公交城市无换乘协议）".into());
+        }
+        return live_or_mock(
+            &mut st,
+            live::plan_transit(
+                city, origin_name, olat, olng, otype,
+                dest_name, dlat, dlng, dtype, strategy, exclude_rail,
+            ),
+            || json!({ "error": "路线规划请求失败，请稍后重试", "plans": [] }),
+        );
+    }
+    json!({ "error": "实时数据源未连通，路线规划不可用", "plans": [] })
+}

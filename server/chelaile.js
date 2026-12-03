@@ -497,6 +497,28 @@ async function getTimetable(cityId, lineId, lineNo, direction) {
   };
 }
 
+// ---------- 公交换乘规划（对应小程序"路线规划"） ----------
+// 上游参数为 GCJ-02 坐标；strategy: 0=推荐 1=换乘少 2=步行少 3=时间短
+async function planTransit(cityId, origin, dest, strategy = "0") {
+  const raw = await request(`${BASE_URL}/transfer/transit!integrate.action`, {
+    ...DEFAULT_PARAMS,
+    cityId,
+    localCityId: cityId,
+    origin_name: origin.name,
+    origin_lat: String(origin.lat),
+    origin_lng: String(origin.lng),
+    dest_name: dest.name,
+    dest_lat: String(dest.lat),
+    dest_lng: String(dest.lng),
+    gpstype: "gcj",
+    geo_type: "gcj",
+    strategy: String(strategy),
+    isSelectTime: "0",
+    departure_time: String(Date.now()),
+  });
+  return raw;
+}
+
 module.exports = {
   ping,
   search,
@@ -506,4 +528,53 @@ module.exports = {
   getStopDetail,
   getNearby,
   getTimetable,
+  planTransit,
 };
+
+// CLI: node chelaile.js plan <cityId> <originName,originLat,originLng> <destName,destLat,destLng> [strategy]
+if (require.main === module) {
+  const cmd = process.argv[2];
+  if (cmd === "plan") {
+    const [cityId, o, d, strategy = "0"] = process.argv.slice(3);
+    const parse = (s) => {
+      const [name, lat, lng] = s.split(",");
+      return { name, lat: Number(lat), lng: Number(lng) };
+    };
+    planTransit(cityId, parse(o), parse(d), strategy)
+      .then((raw) => {
+        const r = raw.route || {};
+        console.log(JSON.stringify({
+          origin: r.origin,
+          destination: r.destination,
+          distance: r.distance,
+          transits: (r.transits || []).map((p) => ({
+            duration: p.duration,
+            walk: p.walking_distance,
+            distance: p.distance,
+            tag: p.tag,
+            cc: p.cc,
+            segments: (p.segments || []).map((s) => ({
+              walk: s.walking ? { d: s.walking.distance, t: s.walking.duration } : undefined,
+              bus: s.bus?.buslines?.[0] ? {
+                name: s.bus.buslines[0].name,
+                lineType: s.bus.buslines[0].lineType,
+                from: s.bus.buslines[0].departure_stop?.name,
+                to: s.bus.buslines[0].arrival_stop?.name,
+                via: s.bus.buslines[0].via_num,
+                duration: s.bus.buslines[0].duration,
+                first: s.bus.buslines[0].station_start_time,
+                last: s.bus.buslines[0].station_end_time,
+              } : undefined,
+            })),
+          })),
+        }, null, 2));
+      })
+      .catch((e) => {
+        console.error("FAIL:", e.message);
+        process.exit(1);
+      });
+  } else {
+    console.error("用法: node chelaile.js plan <cityId> <originName,lat,lng> <destName,lat,lng> [strategy]");
+    process.exit(1);
+  }
+}

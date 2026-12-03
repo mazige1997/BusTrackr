@@ -96,10 +96,16 @@ data class Station(
     val lng: Double,
     val physicalId: String?,
     val metros: List<Metro>,
+    /** true 表示坐标已是 GCJ-02（搜索接口），false 为 WGS-84（线路详情）。 */
+    val gcj: Boolean,
 ) {
     constructor(o: JSONObject) : this(
-        o.integer("order"), o.str("sId"), o.str("sn"), o.double("wgsLat"), o.double("wgsLng"),
+        o.integer("order"), o.str("sId"), o.str("sn"),
+        // 线路详情用 wgsLat/wgsLng，搜索接口用 lat/lng（含 gpsType 标注）
+        if (o.has("wgsLat")) o.double("wgsLat") else o.double("lat"),
+        if (o.has("wgsLng")) o.double("wgsLng") else o.double("lng"),
         o.optString("physicalStId").ifBlank { null }, o.arr("metros").map(::Metro),
+        !o.has("wgsLat") && o.str("gpsType") == "gcj",
     )
 }
 
@@ -245,8 +251,56 @@ data class Hub(val physicalId: String, val name: String, val cityId: String) {
     constructor(o: JSONObject) : this(o.str("physicalStId"), o.str("sn"), o.str("cityId"))
 }
 
-data class Poi(val name: String, val address: String, val district: String) {
-    constructor(o: JSONObject) : this(o.str("name"), o.str("address"), o.str("district"))
+data class Poi(val name: String, val address: String, val district: String, val lat: Double, val lng: Double) {
+    constructor(o: JSONObject) : this(o.str("name"), o.str("address"), o.str("district"), o.double("lat"), o.double("lng"))
+}
+
+/** 路线规划的起/终点；gcj=true 坐标已是 GCJ-02（地名/POI），false 为 WGS-84（手机 GPS，内核统一纠偏）。 */
+data class PlanPlace(val name: String, val lat: Double, val lng: Double, val gcj: Boolean)
+
+/** 规划方案中的一段：步行段（含导航步骤）或乘车段（可跳线路详情）。 */
+data class PlanSegment(
+    val walk: Boolean,
+    val distance: Long,
+    val duration: Long,
+    val name: String,
+    val lineId: String,
+    val metro: Boolean,
+    val from: String,
+    val to: String,
+    val viaStops: Int,
+    val firstTime: String,
+    val lastTime: String,
+    val color: String,
+    val steps: List<String>,
+) {
+    constructor(o: JSONObject) : this(
+        o.str("type") == "walk",
+        o.long("distance"), o.long("duration"),
+        o.str("name"), o.str("lineId"), o.optBoolean("metro"),
+        o.str("from"), o.str("to"), o.integer("viaStops"),
+        o.str("first"), o.str("last"), o.str("color"),
+        o.arr("steps").map { it.str("text") }.filter { it.isNotBlank() },
+    )
+}
+
+/** 一个完整换乘方案；transfers 为乘车段数，实际换乘次数 = transfers - 1。 */
+data class TransitPlan(
+    val duration: Long,
+    val walk: Long,
+    val distance: Long,
+    val tag: String,
+    val transfers: Int,
+    val segments: List<PlanSegment>,
+) {
+    constructor(o: JSONObject) : this(
+        o.long("duration"), o.long("walk"), o.long("distance"),
+        o.str("tag"), o.integer("transfers"), o.arr("segments").map(::PlanSegment),
+    )
+}
+
+data class PlanResult(val plans: List<TransitPlan>, val excluded: Int, val note: String) {
+    constructor(o: JSONObject) : this(o.arr("plans").map(::TransitPlan), o.integer("excluded"), o.str("note"))
 }
 
 /** 线路走向图的一个轨迹点；stopOrder 非空表示该点同时是站点。 */

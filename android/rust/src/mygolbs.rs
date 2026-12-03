@@ -232,7 +232,7 @@ fn out_of_china(lat: f64, lng: f64) -> bool {
 }
 
 /// 上游地图为高德系（GCJ-02），WGS84 输入需先纠偏再请求
-fn wgs84_to_gcj02(lat: f64, lng: f64) -> (f64, f64) {
+pub(crate) fn wgs84_to_gcj02(lat: f64, lng: f64) -> (f64, f64) {
     if out_of_china(lat, lng) {
         return (lat, lng);
     }
