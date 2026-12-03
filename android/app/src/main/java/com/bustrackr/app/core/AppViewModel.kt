@@ -56,6 +56,8 @@ data class UiState(
     val planExcludeRail: Boolean = false,
     val planLoading: Boolean = false,
     val planResult: List<TransitPlan> = emptyList(),
+    /** 方案数据源标识（"mygolbs"=掌上公交，空=车来了）：决定策略区差异（掌上公交无铁路方案） */
+    val planSource: String = "",
     /** 方案首段实时预告（掌上公交源）：方案下标 → 预告文本 */
     val planReal: Map<Int, String> = emptyMap(),
     val planNote: String = "",
@@ -531,6 +533,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     it.copy(
                         planLoading = false,
                         planResult = r.plans,
+                        planSource = r.source,
                         planNote = buildString {
                             if (r.excluded > 0) append("已按“不坐高铁”过滤 ${r.excluded} 个方案。")
                             append(r.note)

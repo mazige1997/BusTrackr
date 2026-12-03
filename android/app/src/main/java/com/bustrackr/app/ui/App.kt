@@ -1,5 +1,6 @@
 package com.bustrackr.app.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -53,6 +54,17 @@ fun App(vm: AppViewModel) {
     }
 
     CompositionLocalProvider(LocalNow provides now) {
+        // 系统返回键：线路详情 → 站点详情 → 选点模式 → 底部标签逐级返回，避免直接退出应用
+        BackHandler(
+            enabled = ui.detail != null || ui.stopName.isNotBlank() || ui.planPick >= 0 || ui.tab != 0,
+        ) {
+            when {
+                ui.detail != null -> vm.closeLine()
+                ui.stopName.isNotBlank() -> vm.closeStop()
+                ui.planPick >= 0 -> vm.cancelPlanPick()
+                else -> vm.setTab(0)
+            }
+        }
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             topBar = {

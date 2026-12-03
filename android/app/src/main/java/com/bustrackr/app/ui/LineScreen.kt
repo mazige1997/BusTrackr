@@ -2,6 +2,8 @@ package com.bustrackr.app.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,11 +36,23 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bustrackr.app.core.AppViewModel
@@ -337,7 +351,8 @@ private fun TimelineView(detail: LineDetail, target: Int) {
     }
 }
 
-/** 站点路线图：把车来了线路走向折线 + 站点 + 车辆投影到本地画布，无瓦片、无地图库。 */
+/** 站点路线图：把车来了线路走向折线 + 站点 + 车辆投影到本地画布，无瓦片、无地图库。
+ *  支持双指缩放（1–10 倍）与单指拖动；站点带名称标注。 */
 @Composable
 private fun RouteMapView(
     detail: LineDetail,
@@ -367,18 +382,57 @@ private fun RouteMapView(
     val minLng = (lngs.min() - 0.002).toFloat()
     val maxLng = (lngs.max() + 0.002).toFloat()
 
+    // 缩放/平移状态：换线路（points 变化）时自动复位
+    var scale by remember(points) { mutableFloatStateOf(1f) }
+    var pan by remember(points) { mutableStateOf(Offset.Zero) }
+    var canvasSize by remember { mutableStateOf(androidx.compose.ui.geometry.IntSize.Zero) }
+
+    // 站名标注画笔（随主题变化重建）
+    val labelSize = with(LocalDensity.current) { 12.dp.toPx() }
+    val labelPaint = remember(onSurface, labelSize) {
+        android.graphics.Paint().apply {
+            color = onSurface.toArgb()
+            textSize = labelSize
+            isAntiAlias = true
+            textAlign = android.graphics.Paint.Align.LEFT
+        }
+    }
+
     Column(modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-        Canvas(Modifier.fillMaxWidth().weight(1f)) {
+        Canvas(
+            Modifier.fillMaxWidth().weight(1f)
+                .clipToBounds()
+                .onSizeChanged { canvasSize = it }
+                .pointerInput(Unit) {
+                    detectTransformGestures { _, drag, zoom, _ ->
+                        scale = (scale * zoom).coerceIn(1f, 10f)
+                        // graphicsLayer 以画布中心为缩放原点：平移范围随之等比限幅
+                        val half = (scale - 1f)
+                        val maxX = canvasSize.width / 2f * half
+                        val maxY = canvasSize.height / 2f * half
+                        pan = Offset(
+                            (pan.x + drag.x).coerceIn(-maxX, maxX),
+                            (pan.y + drag.y).coerceIn(-maxY, maxY),
+                        )
+                    }
+                }
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    translationX = pan.x
+                    translationY = pan.y
+                }
+        ) {
             val w = size.width
             val h = size.height
             val spanLat = (maxLat - minLat).coerceAtLeast(1e-5f)
             val spanLng = (maxLng - minLng).coerceAtLeast(1e-5f)
             // 等比投影，取较短边的缩放因子
-            val scale = minOf(w / spanLng, h / spanLat)
-            val offX = (w - spanLng * scale) / 2f
-            val offY = (h - spanLat * scale) / 2f
+            val scaleFit = minOf(w / spanLng, h / spanLat)
+            val offX = (w - spanLng * scaleFit) / 2f
+            val offY = (h - spanLat * scaleFit) / 2f
             fun px(lat: Float, lng: Float): Offset =
-                Offset(offX + (lng - minLng) * scale, offY + (maxLat - lat) * scale)
+                Offset(offX + (lng - minLng) * scaleFit, offY + (maxLat - lat) * scaleFit)
 
             // 走向折线
             val path = androidx.compose.ui.graphics.Path()
@@ -396,6 +450,19 @@ private fun RouteMapView(
                     radius = if (st.order == target) 11f else 6f,
                     center = o,
                 )
+            }
+
+            // 站名标注（原生 canvas，随缩放图层同步放大）
+            drawIntoCanvas { canvas ->
+                detail.stations.forEach { st ->
+                    val o = px(st.lat.toFloat(), st.lng.toFloat())
+                    canvas.nativeCanvas.drawText(
+                        st.name,
+                        o.x + 12f,
+                        o.y + labelSize / 3f,
+                        labelPaint,
+                    )
+                }
             }
 
             // 车辆：接口不返回坐标，由 progress 在相邻站点间线性插值
@@ -423,7 +490,15 @@ private fun RouteMapView(
             Box(Modifier.size(10.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(5.dp)).background(onSurface))
             Text(" 其他站  ", style = MaterialTheme.typography.labelSmall)
             Box(Modifier.size(10.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(5.dp)).background(secondary))
-            Text(" 车辆", style = MaterialTheme.typography.labelSmall)
+            Text(" 车辆  ", style = MaterialTheme.typography.labelSmall)
+            if (scale > 1.01f) {
+                Text(
+                    "复位",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = primary,
+                    modifier = Modifier.clickable { scale = 1f; pan = Offset.Zero },
+                )
+            }
         }
     }
 }

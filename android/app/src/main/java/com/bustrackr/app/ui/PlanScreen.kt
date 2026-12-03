@@ -247,19 +247,22 @@ private fun StrategyCard(vm: AppViewModel) {
                     )
                 }
             }
-            Row(
-                Modifier.fillMaxWidth().padding(top = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("不坐高铁", style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        "过滤含高铁 / 城际 / 市域铁路的方案",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+            // 掌上公交源为纯公交数据，"不坐高铁"无意义则隐藏
+            if (ui.planSource != "mygolbs") {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("不坐高铁", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            "过滤含高铁 / 城际 / 市域铁路的方案",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(checked = ui.planExcludeRail, onCheckedChange = { vm.setPlanExcludeRail(it) })
                 }
-                Switch(checked = ui.planExcludeRail, onCheckedChange = { vm.setPlanExcludeRail(it) })
             }
             Text(
                 "现在出发 · 基于实时路况估算时间",
