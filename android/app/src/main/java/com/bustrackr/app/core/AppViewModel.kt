@@ -22,7 +22,7 @@ data class UiState(
     val detail: LineDetail? = null,
     val targetOrder: Int = 1,
     val reverseId: String? = null,
-    val routeMode: Int = 0, // 0 横向轨道，1 纵向时间轴
+    val routeMode: Int = 0, // 0 纵向轨道，1 站点时间轴，2 站点路线图，3 时刻表
     val tab: Int = 0, // 0 附近，1 关于
     val nearby: List<NearbyStop> = emptyList(),
     val stopName: String = "",
@@ -30,6 +30,9 @@ data class UiState(
     val stopNamesake: String = "",
     val platforms: List<Platform> = emptyList(),
     val busy: Boolean = false,
+    // 覆盖层关闭动画期间的冻结标志：数据延迟清理，避免退出动画闪空白
+    val stopClosing: Boolean = false,
+    val lineClosing: Boolean = false,
     val error: String = "",
     val hasLocation: Boolean = false,
     val nearbyHint: String = "",
@@ -63,6 +66,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var locationAsked = false
 
     private var searchJob: Job? = null
+    private var closeJob: Job? = null
 
     init {
         AppLogger.log(app, "app", "启动 Rust=${RustBridge.version}")
@@ -190,10 +194,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun selectLine(lineId: String) = launchSafe {
         try {
+            closeJob?.cancel()
             _ui.update {
                 it.copy(
                     busy = true, selectedLineId = lineId, error = "", routePoints = emptyList(),
-                    realtime = null, timetable = null, timetableLoading = false,
+                    realtime = null, timetable = null, timetableLoading = false, lineClosing = false,
                 )
             }
             val detail = repo.lineDetail(_ui.value.cityId, lineId)
@@ -219,8 +224,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun closeLine() = _ui.update {
-        it.copy(selectedLineId = null, detail = null, routePoints = emptyList(), realtime = null, timetable = null, timetableLoading = false)
+    /** 关闭线路覆盖层：先标记关闭（退出动画期间保留画面），动画结束后清理数据。 */
+    fun closeLine() {
+        _ui.update { it.copy(lineClosing = true) }
+        closeJob?.cancel()
+        closeJob = viewModelScope.launch {
+            delay(400)
+            _ui.update {
+                if (it.lineClosing) it.copy(
+                    selectedLineId = null, detail = null, routePoints = emptyList(),
+                    realtime = null, timetable = null, timetableLoading = false, lineClosing = false,
+                ) else it
+            }
+        }
     }
 
     fun selectStation(order: Int) = launchSafe {
@@ -234,6 +250,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     realtime = rt,
                 )
             }
+            // 切换候车站同样走一次提醒检测，避免只在 15 秒整点刷新时才触发
+            _ui.value.detail?.let { checkLineReminder(it) }
         } catch (e: Throwable) {
             fail(e)
         }
@@ -263,7 +281,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun openStop(physicalId: String, namesakeId: String, name: String) = launchSafe {
         try {
-            _ui.update { it.copy(busy = true, stopName = name, stopPhysicalId = physicalId, stopNamesake = namesakeId, error = "") }
+            closeJob?.cancel()
+            _ui.update {
+                it.copy(
+                    busy = true, stopName = name, stopPhysicalId = physicalId, stopNamesake = namesakeId,
+                    stopClosing = false, error = "",
+                )
+            }
             val state = _ui.value
             val platforms = repo.stopDetail(state.cityId, physicalId, namesakeId, state.lastLat, state.lastLng)
             AppLogger.log(getApplication(), "stop", "站=$name phy=$physicalId 平台=${platforms.size}")
@@ -274,13 +298,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 关闭站点详情覆盖层。 */
-    fun closeStop() = _ui.update {
-        it.copy(stopName = "", stopPhysicalId = "", stopNamesake = "", platforms = emptyList())
+    /** 关闭站点详情覆盖层：先标记关闭（退出动画期间保留画面），动画结束后清理数据。 */
+    fun closeStop() {
+        _ui.update { it.copy(stopClosing = true) }
+        closeJob?.cancel()
+        closeJob = viewModelScope.launch {
+            delay(400)
+            _ui.update {
+                if (it.stopClosing) it.copy(
+                    stopName = "", stopPhysicalId = "", stopNamesake = "", platforms = emptyList(), stopClosing = false,
+                ) else it
+            }
+        }
     }
 
-    /** 页面可见时由 Activity 每 15 秒调用一次。 */
-    fun refresh() = launchSafe {
+    /**
+     * 页面可见时由 Activity 每 15 秒调用一次。
+     * silent=true 用于后台定时刷新：失败只记日志，不弹错误条、不清数据（避免网络抖动反复打扰）。
+     */
+    fun refresh(silent: Boolean = false) = launchSafe {
         try {
             val status = repo.status()
             AppLogger.log(
@@ -290,7 +326,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _ui.update { it.copy(status = status, error = "") }
             refreshData()
         } catch (e: Throwable) {
-            fail(e)
+            AppLogger.log(getApplication(), "error", "刷新失败(${if (silent) "静默" else "提示"}): ${e.message}")
+            if (!silent) fail(e)
         }
     }
 

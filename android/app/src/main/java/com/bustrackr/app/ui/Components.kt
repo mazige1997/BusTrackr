@@ -109,12 +109,14 @@ fun EmptyHint(text: String) {
     }
 }
 
+/** 到站倒计时：内部读取 LocalNow，每秒只重组本组件，不牵动页面其他部分。 */
 @Composable
-fun EtaText(eta: Eta?, now: Long, size: Int = 15) {
+fun EtaText(eta: Eta?, size: Int = 15) {
     if (eta == null) {
         Text("--", fontSize = size.sp, color = MaterialTheme.colorScheme.outline)
         return
     }
+    val now = LocalNow.current
     val remain = eta.arrivalTime - now
     val text = when {
         remain <= 0 -> "已到站"
@@ -170,14 +172,16 @@ fun BellButton(active: Boolean, onToggle: () -> Unit) {
     }
 }
 
+/** 车辆卡：内部读取 LocalNow，秒级刷新只重组本卡片。 */
 @Composable
-fun BusRow(bus: Bus, now: Long, modifier: Modifier = Modifier) {
+fun BusRow(bus: Bus, modifier: Modifier = Modifier) {
+    val now = LocalNow.current
+    val soon = bus.eta != null && bus.eta.arrivalTime - now in 1..120_000
     Card(
         modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(
-            containerColor = if (bus.eta != null && bus.eta.arrivalTime - now in 1..120_000)
-                MaterialTheme.colorScheme.primaryContainer
+            containerColor = if (soon) MaterialTheme.colorScheme.primaryContainer
             else MaterialTheme.colorScheme.surfaceContainerLow,
         ),
     ) {
@@ -198,7 +202,7 @@ fun BusRow(bus: Bus, now: Long, modifier: Modifier = Modifier) {
                 )
             }
             Column(horizontalAlignment = Alignment.End) {
-                EtaText(bus.eta, now, size = 17)
+                EtaText(bus.eta, size = 17)
                 Text(
                     if (bus.distance > 0) "距站 ${bus.distance} m" else "进站中",
                     style = MaterialTheme.typography.labelSmall,

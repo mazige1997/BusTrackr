@@ -30,9 +30,11 @@ class MainActivity : ComponentActivity() {
                 val owner = LocalLifecycleOwner.current
                 LaunchedEffect(owner) {
                     owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                        // 进入前台先立即刷新（从后台回来不用等 15 秒），之后静默定时轮询
+                        vm.refresh(silent = true)
                         while (isActive) {
                             delay(15_000)
-                            vm.refresh()
+                            vm.refresh(silent = true)
                         }
                     }
                 }

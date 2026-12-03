@@ -2,6 +2,7 @@ package com.bustrackr.app.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -29,7 +31,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,7 +46,7 @@ import com.bustrackr.app.core.LineDetail
 import com.bustrackr.app.core.Station
 
 @Composable
-fun LineScreen(vm: AppViewModel, now: Long) {
+fun LineScreen(vm: AppViewModel) {
     val uiState by vm.ui.collectAsStateWithLifecycle()
     val detail = uiState.detail ?: return
     val target = uiState.targetOrder
@@ -81,8 +82,8 @@ fun LineScreen(vm: AppViewModel, now: Long) {
                     )
                 }
             }
-            if (vm.ui.value.reverseId != null) {
-                TextButton(onClick = vm::reverseLine) { Text("换向") }
+            if (uiState.reverseId != null) {
+                TextButton(vm::reverseLine, "换向")
             }
             // 到站提醒铃铛：作用于当前候车站
             BellButton(
@@ -94,34 +95,18 @@ fun LineScreen(vm: AppViewModel, now: Long) {
             )
         }
 
-        TabRow(selectedTabIndex = vm.ui.value.routeMode) {
-            Tab(
-                selected = vm.ui.value.routeMode == 0,
-                onClick = { vm.setRouteMode(0) },
-                text = { Text("纵向轨道") },
-            )
-            Tab(
-                selected = vm.ui.value.routeMode == 1,
-                onClick = { vm.setRouteMode(1) },
-                text = { Text("站点时间轴") },
-            )
-            Tab(
-                selected = vm.ui.value.routeMode == 2,
-                onClick = { vm.setRouteMode(2) },
-                text = { Text("站点路线图") },
-            )
-            Tab(
-                selected = vm.ui.value.routeMode == 3,
-                onClick = { vm.setRouteMode(3) },
-                text = { Text("时刻表") },
-            )
+        val mode = uiState.routeMode
+        TabRow(selectedTabIndex = mode) {
+            listOf("纵向轨道", "站点时间轴", "站点路线图", "时刻表").forEachIndexed { index, label ->
+                Tab(selected = mode == index, onClick = { vm.setRouteMode(index) }, text = { Text(label) })
+            }
         }
 
         SectionTitle("候车站 · 点击切换") {
             Text("${detail.stations.size} 站", style = MaterialTheme.typography.labelSmall)
         }
         LazyRow(
-            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.padding(horizontal = 12.dp),
         ) {
             // 实时数据下 sId 可能为空或重复，用下标做 key 防 "Key was already used" 崩溃
@@ -134,21 +119,20 @@ fun LineScreen(vm: AppViewModel, now: Long) {
             }
         }
 
-        when (vm.ui.value.routeMode) {
+        when (mode) {
             3 -> TimetableView(vm, Modifier.fillMaxWidth().weight(1f))
-            2 -> RouteMapView(detail, vm.ui.value.routePoints, target, Modifier.fillMaxWidth().weight(1f))
+            2 -> RouteMapView(detail, uiState.routePoints, target, Modifier.fillMaxWidth().weight(1f))
             else -> {
                 Box(Modifier.fillMaxWidth().weight(0.52f).padding(vertical = 8.dp)) {
-                    when (vm.ui.value.routeMode) {
-                        0 -> TrackView(detail, target)
-                        else -> TimelineView(detail, target)
-                    }
+                    if (mode == 0) TrackView(detail, target) else TimelineView(detail, target)
                 }
 
                 SectionTitle("车队雷达 · ${detail.buses.size} 辆") {
-                    TextButton(onClick = vm::refresh) { Text("刷新") }
+                    IconButton(onClick = { vm.refresh(silent = true) }, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Filled.Refresh, contentDescription = "刷新", modifier = Modifier.size(18.dp))
+                    }
                 }
-                vm.ui.value.realtime?.let { rt ->
+                uiState.realtime?.let { rt ->
                     Text(
                         "数据源：${if (rt.realData) "上游实时定位" else "预测"}${if (rt.note.isNotBlank()) " · ${rt.note}" else ""}",
                         style = MaterialTheme.typography.labelSmall,
@@ -158,13 +142,19 @@ fun LineScreen(vm: AppViewModel, now: Long) {
                 }
                 LazyColumn(Modifier.fillMaxSize().weight(0.48f)) {
                     // busId 在实时数据下可能为空/重复，用下标做 key 防 Compose 崩溃
-                    itemsIndexed(detail.buses) { index, bus ->
-                        BusRow(bus, now, Modifier.fillMaxWidth())
+                    itemsIndexed(detail.buses) { _, bus ->
+                        BusRow(bus, Modifier.fillMaxWidth())
                     }
                 }
             }
         }
     }
+}
+
+/** 小号文字按钮，节省横向空间。 */
+@Composable
+private fun TextButton(onClick: () -> Unit, label: String) {
+    androidx.compose.material3.TextButton(onClick = onClick) { Text(label) }
 }
 
 /** 时刻表视图：内核已规范化为"时段（间隔）：班次…"行。 */
@@ -252,7 +242,7 @@ private fun TimetableView(vm: AppViewModel, modifier: Modifier = Modifier) {
 private fun TrackView(detail: LineDetail, target: Int) {
     val rowHeight = 52.dp
     val primary = MaterialTheme.colorScheme.primary
-    val outline = MaterialTheme.colorScheme.outline
+    val outline = MaterialTheme.colorScheme.outlineVariant
     val secondary = MaterialTheme.colorScheme.secondary
     val surface = MaterialTheme.colorScheme.onSurface
 
@@ -322,7 +312,7 @@ private fun TimelineView(detail: LineDetail, target: Int) {
                 modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
                 colors = CardDefaults.cardColors(
                     containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer
-                    else MaterialTheme.colorScheme.surfaceVariant,
+                    else MaterialTheme.colorScheme.surfaceContainerLow,
                 ),
                 onClick = { /* 候车站切换在上方芯片区完成 */ },
             ) {
@@ -360,7 +350,7 @@ private fun RouteMapView(
         return
     }
     val primary = MaterialTheme.colorScheme.primary
-    val outline = MaterialTheme.colorScheme.outline
+    val outline = MaterialTheme.colorScheme.outlineVariant
     val secondary = MaterialTheme.colorScheme.secondary
     val onSurface = MaterialTheme.colorScheme.onSurface
 
@@ -425,7 +415,7 @@ private fun RouteMapView(
         }
         Row(
             Modifier.fillMaxWidth().padding(vertical = 4.dp),
-            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+            horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(Modifier.size(10.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(5.dp)).background(primary))

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -184,7 +185,7 @@ private fun CityPickerDialog(
                         fullCities.filter { it.name.contains(q) || it.pinyin.lowercase().startsWith(q) || it.pinyin.lowercase().contains(q) }
                     }
                 }
-                LazyColumn(Modifier.fillMaxWidth().height(420.dp)) {
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
                     if (fullCities.isEmpty()) {
                         item { Text("正在加载城市列表…", style = MaterialTheme.typography.bodyMedium) }
                     }

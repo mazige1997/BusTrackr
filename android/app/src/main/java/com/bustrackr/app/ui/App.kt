@@ -1,14 +1,24 @@
 package com.bustrackr.app.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.NearMe
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -33,6 +43,7 @@ import kotlinx.coroutines.delay
 @Composable
 fun App(vm: AppViewModel) {
     val ui by vm.ui.collectAsStateWithLifecycle()
+    // 唯一的秒级时钟：只驱动读取 LocalNow 的最小组合（ETA 文本/车辆卡），页面其余部分不被每秒重组
     val now by produceState(initialValue = System.currentTimeMillis()) {
         while (true) {
             value = System.currentTimeMillis()
@@ -60,8 +71,11 @@ fun App(vm: AppViewModel) {
                     ),
                     actions = {
                         SourceBadge(ui.status)
-                        TextButton(onClick = vm::toggleTheme) {
-                            Text(if (ui.theme == "dark") "浅色" else "深色")
+                        IconButton(onClick = vm::toggleTheme) {
+                            Icon(
+                                if (ui.theme == "dark") Icons.Filled.LightMode else Icons.Filled.DarkMode,
+                                contentDescription = if (ui.theme == "dark") "切换浅色主题" else "切换深色主题",
+                            )
                         }
                     },
                 )
@@ -71,7 +85,7 @@ fun App(vm: AppViewModel) {
                 if (ui.stopName.isBlank() && ui.detail == null) {
                     NavigationBar {
                         val items = listOf(
-                            Icons.Filled.Place to "附近",
+                            Icons.Filled.NearMe to "附近",
                             Icons.Filled.Settings to "关于",
                         )
                         items.forEachIndexed { index, (icon, label) ->
@@ -91,17 +105,31 @@ fun App(vm: AppViewModel) {
                     0 -> NearbyScreen(vm)
                     else -> AboutScreen(vm)
                 }
-                // 站点详情覆盖层（含首末班、车辆信息、线路入口）
-                if (ui.stopName.isNotBlank() && ui.detail == null) {
-                    StopDetailScreen(vm)
+                // 站点详情覆盖层：右侧滑入（closing 期间保留画面播退出动画）
+                AnimatedVisibility(
+                    visible = ui.stopName.isNotBlank() && ui.detail == null && !ui.stopClosing,
+                    enter = slideInHorizontally { it } + fadeIn(),
+                    exit = slideOutHorizontally { it } + fadeOut(),
+                ) {
+                    Box(Modifier.fillMaxSize()) { StopDetailScreen(vm) }
                 }
-                // 线路详情覆盖层（全景轨道 / 时间轴 / 站点路线图）
-                if (ui.detail != null) {
-                    LineScreen(vm, now)
+                // 线路详情覆盖层：右侧滑入
+                AnimatedVisibility(
+                    visible = ui.detail != null && !ui.lineClosing,
+                    enter = slideInHorizontally { it } + fadeIn(),
+                    exit = slideOutHorizontally { it } + fadeOut(),
+                ) {
+                    Box(Modifier.fillMaxSize()) { LineScreen(vm) }
                 }
-                if (ui.error.isNotBlank()) {
+                // 错误提示：底部淡入，不遮内容
+                AnimatedVisibility(
+                    visible = ui.error.isNotBlank(),
+                    enter = slideInVertically { it / 2 } + fadeIn(),
+                    exit = slideOutVertically { it / 2 } + fadeOut(),
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                ) {
                     Snackbar(
-                        modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp),
+                        modifier = Modifier.padding(12.dp),
                         action = { TextButton(onClick = vm::dismissError) { Text("关闭") } },
                     ) { Text(ui.error) }
                 }

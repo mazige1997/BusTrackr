@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.Card
@@ -26,6 +27,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -108,6 +110,12 @@ fun NearbyScreen(vm: AppViewModel) {
         }
         // 实时数据下 sId 可能重复，用下标做 key 防 Compose 崩溃
         itemsIndexed(ui.nearby) { _, stop ->
+            // 最近一班车的预计到站时间（各线路车辆的最小值），无预测时不显示
+            val soonest = stop.lines.asSequence()
+                .flatMap { it.buses.asSequence() }
+                .map { it.travelTime }
+                .filter { it > 0 }
+                .minOrNull()
             Card(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp),
                 shape = MaterialTheme.shapes.large,
@@ -117,8 +125,19 @@ fun NearbyScreen(vm: AppViewModel) {
                 Column(Modifier.padding(14.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(stop.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                        if (stop.isSubway) {
-                            Text("地铁 ", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                        if (soonest != null) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                            ) {
+                                Text(
+                                    "最近班车 ${soonest / 60} 分",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
                         }
                         if (stop.distance > 0) {
                             Text("${stop.distance} m", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -268,6 +287,8 @@ private fun BusInfoRow(bus: StopBus) {
     ) {
         val min = bus.travelTime / 60
         val eta = when {
+            // travelTime=0 且无距离：多为上游无预测数据，不能误报"即将到站"
+            bus.travelTime <= 0 && bus.distance <= 0 -> "暂无到站预测"
             bus.travelTime <= 0 -> "即将到站"
             else -> "约 $min 分到站"
         }
