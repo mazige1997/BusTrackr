@@ -307,7 +307,7 @@ fun AboutScreen(vm: AppViewModel) {
             Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                 Column(Modifier.padding(16.dp)) {
                     Text("数据源：${ui.status?.mode ?: "连接中"}", style = MaterialTheme.typography.titleMedium)
-                    Text(ui.status?.reason ?: "正在探测车来了接口…", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(ui.status?.reason ?: "正在探测实时公交数据源（车来了 / 掌上公交）…", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(
                         "接口已收录 ${ui.status?.cityCount ?: 0} 个城市（搜索页“全部城市”可查看）",
                         style = MaterialTheme.typography.labelSmall,
@@ -415,7 +415,7 @@ fun AboutScreen(vm: AppViewModel) {
             Text("Rust 内核 v${vm.nativeVersion}", style = MaterialTheme.typography.bodyMedium)
             Text("签名：公开调试密钥（见 android/signing/README.md）", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(20.dp))
-            Text("实时数据来自车来了公开接口，仅供学习与技术交流。", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+            Text("实时数据来自车来了与掌上公交公开接口，仅供学习与技术交流。", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
         }
     }
 }

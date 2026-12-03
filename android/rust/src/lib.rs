@@ -4,6 +4,7 @@
 mod json;
 mod live;
 mod mock;
+mod mygolbs;
 mod pinyin;
 mod provider;
 
@@ -104,9 +105,10 @@ fn route(path: &str, q: &Query) -> Value {
         );
     }
     if let Some(rest) = path.strip_prefix("/api/stop/") {
+        // 掌上公交的站点 ID 含中文与 '|'，路径段需先解码（车来的纯数字 ID 解码后不变）
         return provider::stop_detail(
             q.get("cityId"),
-            rest,
+            &decode(rest),
             q.get("namesakeStId"),
             q.get("lat"),
             q.get("lng"),
@@ -116,7 +118,7 @@ fn route(path: &str, q: &Query) -> Value {
         if let Some(id) = rest.strip_suffix("/realtime") {
             return provider::line_realtime(
                 q.get("cityId"),
-                id,
+                &decode(id),
                 q.int("targetOrder").unwrap_or(0),
                 q.get("stationId"),
                 q.get("lat"),
@@ -124,11 +126,11 @@ fn route(path: &str, q: &Query) -> Value {
             );
         }
         if let Some(id) = rest.strip_suffix("/route") {
-            return provider::line_route(q.get("cityId"), id);
+            return provider::line_route(q.get("cityId"), &decode(id));
         }
         return provider::line_detail(
             q.get("cityId"),
-            rest,
+            &decode(rest),
             q.usize("targetOrder"),
             q.get("lat"),
             q.get("lng"),

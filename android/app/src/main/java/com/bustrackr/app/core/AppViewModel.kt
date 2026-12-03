@@ -325,7 +325,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun loadNearby(lat: Double? = null, lng: Double? = null) {
         val state = _ui.value
+        // 优先会话坐标，其次内置中心表（车来了 + 掌上公交共 747 城）
         val center = Repository.CENTERS[state.cityId]
+            ?: CityCenters.get(getApplication())[state.cityId]
         val la = lat ?: state.lastLat ?: center?.first
         val ln = lng ?: state.lastLng ?: center?.second
         if (la == null || ln == null) {
@@ -346,7 +348,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 定位权限授予后取当前坐标（缓存 2 分钟内直接用，否则等一次 GPS/网络刷新），就近选车来了城市。 */
+    /** 定位权限授予后取当前坐标（缓存 2 分钟内直接用，否则等一次 GPS/网络刷新），就近选数据源城市。 */
     fun useDeviceLocation() = launchSafe {
         val loc = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             LocationHelper.current(getApplication())
@@ -381,7 +383,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         loadNearby()
     }
 
-    /** 城市选择器需要时拉一次全量城市列表（live 约 493 城）。 */
+    /** 城市选择器需要时拉一次全量城市列表（双源合计约 747 城）。 */
     fun ensureCitiesLoaded() = launchSafe {
         if (_ui.value.fullCities.isNotEmpty()) return@launchSafe
         try {

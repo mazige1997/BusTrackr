@@ -1,9 +1,11 @@
-//! 数据源调度：实时优先，连续失败自动降级到内置模拟引擎。
+//! 数据源调度：车来了为主源，掌上公交为第二源（"m:" 前缀城市），
+//! 实时优先，连续失败自动降级到内置模拟引擎。
 
 use crate::json::{is_true, s};
-use crate::{live, mock};
+use crate::{live, mock, mygolbs};
 use serde_json::{json, Value};
-use std::sync::{Mutex, OnceLock};
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex, OnceLock};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -26,6 +28,8 @@ struct Provider {
     mode: Mode,
     reason: String,
     cities: Vec<Value>,
+    /// 掌上公交源是否连通（决定 "m:" 城市的请求走向）
+    mg_ok: bool,
     failures: u32,
     checked: bool,
     force_mock: bool,
@@ -38,6 +42,7 @@ impl Provider {
             mode: Mode::Unknown,
             reason: String::new(),
             cities: Vec::new(),
+            mg_ok: false,
             failures: 0,
             checked: false,
             force_mock: false,
@@ -70,6 +75,21 @@ fn merge_cities(list: Vec<Value>) -> Vec<Value> {
     out
 }
 
+/// 双源城市合并：车来了优先，掌上公交只补独有城市（按归一化名去重）。
+fn merge_sources(ch: Vec<Value>, mg: Arc<Vec<Value>>) -> Vec<Value> {
+    let seen: HashSet<String> = ch
+        .iter()
+        .map(|c| mygolbs::norm_name(&s(c, "cityName")))
+        .collect();
+    let mut out = ch;
+    for c in mg.iter() {
+        if !seen.contains(&mygolbs::norm_name(&s(c, "cityName"))) {
+            out.push(c.clone());
+        }
+    }
+    out
+}
+
 fn fallback(st: &mut Provider, reason: String) {
     st.mode = Mode::Mock;
     st.reason = reason;
@@ -87,26 +107,45 @@ fn ensure_started(st: &mut Provider) {
     }
     st.checked = true;
     if st.force_mock {
+        st.mg_ok = false;
         fallback(st, "已开启“仅用模拟数据”".into());
         return;
     }
+    // 第二源：掌上公交（与车来了独立探测，互不阻塞判定）
+    let mg_res = mygolbs::cities();
+    st.mg_ok = mg_res.is_ok();
+
     match live::ping() {
         Ok(cities) => {
             st.mode = Mode::Live;
-            st.reason = "车来了实时数据协议连通".into();
-            st.cities = if cities.is_empty() {
-                merge_cities(
-                    mock::city_list()["cities"]
-                        .as_array()
-                        .cloned()
-                        .unwrap_or_default(),
-                )
-            } else {
-                merge_cities(cities)
+            let mg_note = match &mg_res {
+                Ok(v) => format!("；掌上公交 {} 城", v.len()),
+                Err(_) => "；掌上公交未连通".to_string(),
             };
+            st.reason = format!("车来了实时数据协议连通{mg_note}");
+            let ch = if cities.is_empty() {
+                mock::city_list()["cities"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default()
+            } else {
+                cities
+            };
+            st.cities = merge_cities(merge_sources(ch, mg_res.unwrap_or_default()));
             st.failures = 0;
         }
-        Err(e) => fallback(st, format!("车来了接口不可用（{}），已降级模拟引擎", e)),
+        Err(e) => match mg_res {
+            // 车来了不可用但掌上公交连通：仍算 live，车来的城市走模拟兜底
+            Ok(mg) => {
+                st.mode = Mode::Live;
+                st.reason = format!("掌上公交 {} 城连通（车来了不可用：{}）", mg.len(), e);
+                st.cities = merge_cities(mg.iter().cloned().collect());
+            }
+            Err(mg_e) => fallback(
+                st,
+                format!("车来了接口不可用（{e}），掌上公交不可用（{mg_e}），已降级模拟引擎"),
+            ),
+        },
     }
     st.last_probe = Some(std::time::Instant::now());
 }
@@ -143,6 +182,11 @@ fn live_or_mock<T>(st: &mut Provider, result: Result<T, String>, fallback_fn: im
     }
 }
 
+/// 掌上公交城市的统一错误出口（UI 侧显示空态，reason 由 status 反映健康度）
+fn mg_error(err: String) -> Value {
+    json!({ "error": err, "source": "mygolbs" })
+}
+
 pub fn set_force_mock(value: bool) {
     let mut st = lock();
     if st.force_mock != value {
@@ -174,6 +218,7 @@ pub fn status() -> Value {
         "cityCount": st.cities.len(),
         "tick": mock::tick_count(),
         "forceMock": st.force_mock,
+        "mg": st.mg_ok,
     })
 }
 
@@ -191,80 +236,147 @@ pub fn hubs() -> Value {
 pub fn search(city: &str, q: &str) -> Value {
     let mut st = lock();
     ensure_started(&mut st);
-    if st.mode != Mode::Live {
-        return mock::search(city, q);
+    if st.mode == Mode::Live {
+        if let Some(name) = mygolbs::split_city(city) {
+            return if st.mg_ok {
+                match mygolbs::search(name, q) {
+                    Ok(v) => v,
+                    Err(e) => mg_error(e),
+                }
+            } else {
+                mg_error("掌上公交数据源未连通".into())
+            };
+        }
+        return live_or_mock(&mut st, live::search(city, q), || mock::search(city, q));
     }
-    live_or_mock(&mut st, live::search(city, q), || mock::search(city, q))
+    mock::search(city, q)
 }
 
 pub fn line_detail(city: &str, id: &str, target: Option<usize>, lat: &str, lng: &str) -> Value {
     let mut st = lock();
     ensure_started(&mut st);
-    if st.mode != Mode::Live {
-        return mock::line_detail(city, id, target);
+    if st.mode == Mode::Live {
+        if let Some(name) = mygolbs::split_city(city) {
+            return if st.mg_ok {
+                match mygolbs::line_detail(name, id, target, lat, lng) {
+                    Ok(v) => v,
+                    Err(e) => mg_error(e),
+                }
+            } else {
+                mg_error("掌上公交数据源未连通".into())
+            };
+        }
+        return live_or_mock(
+            &mut st,
+            live::line_detail(city, id, lat, lng),
+            || mock::line_detail(city, id, target),
+        );
     }
-    live_or_mock(
-        &mut st,
-        live::line_detail(city, id, lat, lng),
-        || mock::line_detail(city, id, target),
-    )
+    mock::line_detail(city, id, target)
 }
 
 pub fn line_realtime(city: &str, id: &str, target: i64, station_id: &str, lat: &str, lng: &str) -> Value {
     let mut st = lock();
     ensure_started(&mut st);
-    if st.mode != Mode::Live {
-        return mock::line_realtime(city, id, Some(target.max(1) as usize));
+    if st.mode == Mode::Live {
+        if let Some(name) = mygolbs::split_city(city) {
+            return if st.mg_ok {
+                match mygolbs::line_realtime(name, id, target, station_id, lat, lng) {
+                    Ok(v) => v,
+                    Err(e) => mg_error(e),
+                }
+            } else {
+                mg_error("掌上公交数据源未连通".into())
+            };
+        }
+        return live_or_mock(
+            &mut st,
+            live::line_realtime(city, id, target, station_id, lat, lng),
+            || mock::line_realtime(city, id, Some(target.max(1) as usize)),
+        );
     }
-    live_or_mock(
-        &mut st,
-        live::line_realtime(city, id, target, station_id, lat, lng),
-        || mock::line_realtime(city, id, Some(target.max(1) as usize)),
-    )
+    mock::line_realtime(city, id, Some(target.max(1) as usize))
 }
 
 pub fn line_route(city: &str, id: &str) -> Value {
     let mut st = lock();
     ensure_started(&mut st);
-    if st.mode != Mode::Live {
-        return mock::line_route(city, id);
+    if st.mode == Mode::Live {
+        if let Some(name) = mygolbs::split_city(city) {
+            return if st.mg_ok {
+                match mygolbs::line_route(name, id) {
+                    Ok(v) => v,
+                    Err(e) => mg_error(e),
+                }
+            } else {
+                mg_error("掌上公交数据源未连通".into())
+            };
+        }
+        return live_or_mock(&mut st, live::line_route(city, id), || mock::line_route(city, id));
     }
-    live_or_mock(&mut st, live::line_route(city, id), || mock::line_route(city, id))
+    mock::line_route(city, id)
 }
 
 pub fn stop_detail(city: &str, physical: &str, namesake: &str, lat: &str, lng: &str) -> Value {
     let mut st = lock();
     ensure_started(&mut st);
-    if st.mode != Mode::Live {
-        return mock::stop_detail(city, physical, namesake);
+    if st.mode == Mode::Live {
+        if let Some(name) = mygolbs::split_city(city) {
+            return if st.mg_ok {
+                match mygolbs::stop_detail(name, physical, lat, lng) {
+                    Ok(v) => v,
+                    Err(e) => mg_error(e),
+                }
+            } else {
+                mg_error("掌上公交数据源未连通".into())
+            };
+        }
+        return live_or_mock(
+            &mut st,
+            live::stop_detail(city, physical, namesake, lat, lng),
+            || mock::stop_detail(city, physical, namesake),
+        );
     }
-    live_or_mock(
-        &mut st,
-        live::stop_detail(city, physical, namesake, lat, lng),
-        || mock::stop_detail(city, physical, namesake),
-    )
+    mock::stop_detail(city, physical, namesake)
 }
 
 pub fn nearby(city: &str, lat: &str, lng: &str, limit: usize) -> Value {
     let mut st = lock();
     ensure_started(&mut st);
-    if st.mode != Mode::Live {
-        return mock::nearby(city, lat.parse::<f64>().unwrap_or(31.23), lng.parse::<f64>().unwrap_or(121.47), limit);
+    if st.mode == Mode::Live {
+        if let Some(name) = mygolbs::split_city(city) {
+            return if st.mg_ok {
+                match mygolbs::nearby(name, lat, lng, limit) {
+                    Ok(v) => v,
+                    Err(e) => mg_error(e),
+                }
+            } else {
+                mg_error("掌上公交数据源未连通".into())
+            };
+        }
+        return live_or_mock(&mut st, live::nearby(city, lat, lng, limit), || {
+            mock::nearby(city, lat.parse::<f64>().unwrap_or(31.23), lng.parse::<f64>().unwrap_or(121.47), limit)
+        });
     }
-    live_or_mock(&mut st, live::nearby(city, lat, lng, limit), || {
-        mock::nearby(city, lat.parse::<f64>().unwrap_or(31.23), lng.parse::<f64>().unwrap_or(121.47), limit)
-    })
+    mock::nearby(city, lat.parse::<f64>().unwrap_or(31.23), lng.parse::<f64>().unwrap_or(121.47), limit)
 }
 
 pub fn timetable(city: &str, id: &str, no: &str, direction: i64) -> Value {
     let mut st = lock();
     ensure_started(&mut st);
-    if st.mode != Mode::Live {
-        return mock::timetable(city, id);
+    if st.mode == Mode::Live {
+        if let Some(_name) = mygolbs::split_city(city) {
+            return if st.mg_ok {
+                mygolbs::timetable()
+            } else {
+                mg_error("掌上公交数据源未连通".into())
+            };
+        }
+        return live_or_mock(
+            &mut st,
+            live::timetable(city, id, no, direction),
+            || mock::timetable(city, id),
+        );
     }
-    live_or_mock(
-        &mut st,
-        live::timetable(city, id, no, direction),
-        || mock::timetable(city, id),
-    )
+    mock::timetable(city, id)
 }

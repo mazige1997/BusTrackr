@@ -150,7 +150,7 @@ fun SearchResults(vm: AppViewModel) {
     }
 }
 
-/** 全量城市选择：支持城市名/拼音过滤，覆盖车来了全部 493 城。 */
+/** 全量城市选择：支持城市名/拼音过滤，双源合计约 747 城。 */
 @Composable
 private fun CityPickerDialog(
     currentId: String,

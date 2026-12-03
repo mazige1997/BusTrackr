@@ -4,9 +4,9 @@ import android.content.Context
 import org.json.JSONObject
 
 /**
- * cityId → (lat, lng) 城市中心表，由 DataV 行政区划与车来了城市列表预匹配生成
- * （android/app/src/main/assets/city-centers.json，485/493 城市，约 13KB）。
- * 用于把 GPS 定位就近解析成车来了 cityId。
+ * cityId → (lat, lng) 城市中心表，由 DataV 行政区划与双源城市列表（车来了 + 掌上公交）
+ * 预匹配生成（android/app/src/main/assets/city-centers.json，747 城，约 25KB）。
+ * "m:城市名" 键为掌上公交独有城市。用于把 GPS 定位就近解析成对应数据源的城市 ID。
  */
 object CityCenters {
 
@@ -36,7 +36,7 @@ object CityCenters {
         }
     }
 
-    /** 就近返回车来了 cityId（平方距离足够比较，无需开方）。 */
+    /** 就近返回数据源城市 ID（车来的数字 ID 或 "m:" 掌上公交城市）。 */
     fun nearestCity(context: Context, lat: Double, lng: Double): Pair<String, Pair<Double, Double>>? =
         get(context).entries.minByOrNull { (_, c) ->
             val dLat = lat - c.first

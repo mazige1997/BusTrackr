@@ -16,7 +16,7 @@ class Repository {
         return Status(RustBridge.call("/api/status", q))
     }
 
-    /** 全量城市列表（live 约 493 城，含黄冈等非热门城市）。 */
+    /** 全量城市列表（车来了 493 + 掌上公交独有约 246，含县级行政区）。 */
     suspend fun cities(): List<City> =
         RustBridge.call("/api/cities").optJSONArray("cities").objects().map(::City)
 
