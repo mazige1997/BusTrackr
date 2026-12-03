@@ -53,6 +53,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bustrackr.app.core.AppViewModel
@@ -385,7 +386,7 @@ private fun RouteMapView(
     // 缩放/平移状态：换线路（points 变化）时自动复位
     var scale by remember(points) { mutableFloatStateOf(1f) }
     var pan by remember(points) { mutableStateOf(Offset.Zero) }
-    var canvasSize by remember { mutableStateOf(androidx.compose.ui.geometry.IntSize.Zero) }
+    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
 
     // 站名标注画笔（随主题变化重建）
     val labelSize = with(LocalDensity.current) { 12.dp.toPx() }
